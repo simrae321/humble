@@ -181,6 +181,38 @@ int main(int argc, char **argv)
         free(x);
     }
 
+    /* a real voice (from a take on the board): a held note whose pitch goes unclear for 30 ms at the same
+     * level (one note, not two); a note scooped into from below for 80 ms (one note, from the scoop's start);
+     * a soft start whose pitch is clear only 30 ms in (the note from where it starts to sound) */
+    {
+        const int len = HUM_RATE * 3;
+        float *x = calloc((size_t)len, sizeof(float));
+        double ph = 0;
+        unsigned sd = 3;
+        for (int k = 0; k < len; k++) {
+            const double t = (double)k / HUM_RATE;
+            double p = 0, a = 0;
+            if (t >= 0.5 && t < 1.3) { p = 52; a = fmin(1, (t - 0.5) / 0.04) * fmin(1, (1.3 - t) / 0.03); }   /* E3 */
+            if (t >= 1.5 && t < 2.3) { p = t < 1.58 ? 54.2 : 55; a = fmin(1, (t - 1.5) / 0.02) * fmin(1, (2.3 - t) / 0.03); }   /* G3, scooped */
+            if (a > 0) ph += 2 * M_PI * 440 * pow(2, (p - 69) / 12) / HUM_RATE;
+            sd = sd * 1103515245u + 12345u;
+            const double noise = ((sd >> 8) & 0xFFFF) / 32768.0 - 1;
+            double v = 0.3 * a * (sin(ph) + 0.5 * sin(2 * ph) + 0.25 * sin(3 * ph));
+            if (t >= 0.5 && t < 0.53) v = 0.15 * a * noise + 0.3 * a * sin(ph) * (t - 0.5) / 0.03;   /* breathy start */
+            if (t >= 0.9 && t < 0.93) v = 0.3 * noise;                       /* the pitch lost, the level kept */
+            x[k] = (float)(v + 0.001 * noise);
+        }
+        hum_settings_t k = s;
+        k.bpm = 0;
+        const int n = run(x, len, &k, nt, &r);
+        printf("a real voice's faults:\n");
+        show(nt, n, &r);
+        CHECK(n == 2 && nt[0].note == 52 && nt[1].note == 55);
+        CHECK(n == 2 && fabs(nt[0].on - 0.5) < 0.025 && fabs(nt[1].on - 1.5) < 0.025);
+        if (n == 2) printf("  starts %.3f and %.3f s (sounding from 0.500 and 1.500)\n", nt[0].on, nt[1].on);
+        free(x);
+    }
+
     /* silence and breath noise only: no notes */
     {
         const int len = HUM_RATE * 2;

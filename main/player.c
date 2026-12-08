@@ -19,6 +19,16 @@ static volatile int s_preview_note = -1, s_preview_off = -1;
 static volatile int s_volume = 70;
 static float s_gain_now = -1;                          /* (the audio task's, gliding to the volume's) */
 
+static volatile float s_met_bpm;                       /* the click: asked for (0: none) ... */
+static volatile int s_met_beats, s_met_req, s_beat = -1;   /* (s_met_req: 1 start, 2 stop) */
+static double s_met_pos, s_met_next;                    /* ... and the audio task's: samples so far, the next beat's */
+static int s_met_left, s_click_at = -1;                 /* beats still to come; samples into the click (-1: none) */
+static float s_click_hz;
+
+void player_metronome(float bpm, int beats) { s_met_bpm = bpm; s_met_beats = beats; __sync_synchronize(); s_met_req = 1; }
+void player_metronome_stop(void) { s_met_req = 2; }
+int player_beat(void) { return s_beat; }
+
 static float volume_gain(int v) { const float x = v / 100.0f; return x * x * x; }   /* (about 40 dB from 100 to 10) */
 void player_volume(int percent) { s_volume = percent < 0 ? 0 : percent > 100 ? 100 : percent; }
 int player_get_volume(void) { return s_volume; }
@@ -171,6 +181,27 @@ void player_render(float *l, float *r, int n)
             else s_pos = s_t;
         }
     }
+    if (s_met_req == 1) {                               /* the click: its first beat at the start of this block */
+        s_met_req = 0;
+        s_met_pos = 0; s_met_next = 0;
+        s_met_left = s_met_beats; s_beat = 0;
+    } else if (s_met_req == 2) { s_met_req = 0; s_met_left = 0; s_beat = -1; }
+    for (int k = 0; k < n; k++) {
+        if (s_beat >= 0 && s_met_left != 0 && s_met_pos >= s_met_next) {
+            s_click_hz = s_beat % 4 == 0 ? 1760.0f : 1320.0f;   /* (beat 1 of the bar higher) */
+            s_click_at = 0;
+            s_beat = s_beat + 1;
+            if (s_met_left > 0) s_met_left--;
+            s_met_next += 60.0 / s_met_bpm * s_rate;
+        }
+        if (s_beat >= 0) s_met_pos += 1;
+        if (s_click_at >= 0) {                          /* a short ping, gone in about 40 ms */
+            const float t = s_click_at / s_rate;
+            l[k] += 0.35f * expf(-t * 120.0f) * sinf(2 * (float)M_PI * s_click_hz * t);
+            if (++s_click_at > (int)(0.06f * s_rate)) s_click_at = -1;
+        }
+    }
+    if (s_beat >= 0 && s_met_left == 0 && s_click_at < 0) s_beat = -1;   /* (all its beats given) */
     const float want = volume_gain(s_volume);           /* the volume, over the block: no steps heard */
     if (s_gain_now < 0) s_gain_now = want;
     const float g0 = s_gain_now, dg = (want - g0) / (float)n;

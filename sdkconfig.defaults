@@ -33,6 +33,9 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # USB host (the microphone, to come): a configuration descriptor can be long
 CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=4096
+# The microphone driver keeps only the first 4 sample rates a format offers by default; the MPM-1000U
+# offers 7, 48 kHz among the last
+CONFIG_UAC_FREQ_NUM_MAX=8
 
 # LVGL (the screen), as on the 7B player
 CONFIG_LV_USE_CUSTOM_MALLOC=y

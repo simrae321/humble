@@ -26,7 +26,7 @@
 #define HUM_RATE 16000                  /* samples a second */
 #define HUM_HOP 160                     /* a frame every 10 ms */
 #define HUM_WIN 400                     /* the pitch is measured over 25 ms ... */
-#define HUM_TAU_MAX 230                 /* ... down to about 70 Hz */
+#define HUM_TAU_MAX 230                 /* ... down to about 70 Hz (even: see hum_analyse) */
 #define HUM_TAU_MIN 14                  /* ... and up to about 1100 Hz */
 #define HUM_BUF (HUM_WIN + HUM_TAU_MAX)
 

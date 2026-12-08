@@ -6,3 +6,6 @@ dependencies:
   lvgl/lvgl:
     version: ==9.5.0
     public: true
+  # The USB microphone: Espressif's USB Audio Class 1 host driver (1.5 gives each format's subframe size).
+  espressif/usb_host_uac:
+    version: ^1.5.0

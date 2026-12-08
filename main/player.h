@@ -30,4 +30,10 @@ void player_preview(int note, bool on);                 /* a note on its own (a 
 void player_volume(int percent);                        /* 0..100, digital: every output (glides, no clicks) */
 int player_get_volume(void);
 
+/* The click: from the next block, a click every beat at bpm (beat 1 of each bar higher), for 'beats'
+ * beats (-1: until stopped). player_beat(): beats begun so far (0 before the first; -1 when off). */
+void player_metronome(float bpm, int beats);
+void player_metronome_stop(void);
+int player_beat(void);
+
 void player_render(float *l, float *r, int n);          /* n: a multiple of FM_BLOCK */

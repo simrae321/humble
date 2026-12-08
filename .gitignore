@@ -29,3 +29,4 @@ test/hum_test
 test/player_test
 tools/*.csv
 test/*.csv
+test/mic_test

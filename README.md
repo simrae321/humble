@@ -28,11 +28,19 @@ on the header, if one is fitted, as on Sienna 16).
   Drawbars, Soft Strings, Wood Mallet). **Volume.**
 - **Tempo, Grid** (off, 1/8, 1/16) and **Key** (off, or found from the notes): the notes are found
   again as soon as one changes. For a recording, beat 1 is where the first note starts.
-- The USB microphone, a count-in and Record come next.
+- **Record:** with a USB microphone (USB Audio Class 1, as the Marantz MPM-1000U) in the USB-A port,
+  Record plays a bar's count-in on a click at the tempo shown, then records until Stop (the click goes on
+  through the take unless **Click** is off; headphones keep it out of the microphone). Beat 1 is the bar
+  after the count-in. The humming shows on the roll as it comes; at Stop the notes are found, and the
+  take is saved to the card as `Take NNN.wav` (16 kHz) in the `humble` folder. Up to 2 minutes.
+- The bottom line shows the microphone (its name, rate and bits) and a level meter. Every format the
+  microphone offers is printed to the log when it's plugged in.
 
 From Sienna 16: the screen's set-up (`board.c`), the card (`sd.c`), the sound output (`audio_out.c`),
 the screen's building blocks (`ui_kit.c`), LVGL's memory in PSRAM (`lv_mem_psram.c`), and the FM
-engine with its built-in sounds (`fm.c`, `patches.c`). `player.c` plays the notes and the humming.
+engine with its built-in sounds (`fm.c`, `patches.c`). `player.c` plays the notes, the humming and the click. From Sienna 16 too: `usb_core.c` (the USB
+host). `mic.c` runs Espressif's `usb_host_uac` driver; `mic_core.c` brings any rate and format to 16 kHz
+mono and keeps the take.
 
 ### Building
 ESP-IDF 5.5.5, as Sienna 16:
@@ -70,11 +78,12 @@ a click at a known tempo. Then:
     ./hum_test 7          # another run of the random parts (any number)
     cc -O2 -Wall -I../core -I../main player_test.c ../main/player.c ../main/fm.c ../main/patches.c \
        ../core/hum.c ../core/demo.c ../core/wav.c -lm -o player_test && ./player_test
+    cc -O2 -Wall -I../core -I../main mic_test.c ../main/mic_core.c ../core/hum.c -lm -o mic_test && ./mic_test
 
 ## The plan
 1. **The core and the PC tool** (done). Tune it on real humming.
-2. **The built-in sound** (this): the device shows and plays the demo tune and recordings on the card.
-3. **The microphone:** the USB microphone (USB audio class input on the 7B's USB-A port, 48 kHz brought
-   down to 16 kHz), a count-in and click, Record, and the notes shown as you hum.
+2. **The built-in sound** (done): the device shows and plays the demo tune and recordings on the card.
+3. **The microphone** (this): the USB microphone, a count-in and click, Record, the humming shown as it
+   comes, and each take saved.
 4. **The result:** fixing a note on the roll, and the MIDI file saved to the SD card.
 5. **Out to a synth:** MIDI out (DIN/TRS or over Wi-Fi).
