@@ -31,6 +31,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #define NOW_MS() ((long)(esp_timer_get_time() / 1000))
 #define BIG_ALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
 static const char *TAG = "ui";
@@ -307,6 +308,25 @@ static void stop_cb(lv_event_t *e) { (void)e; player_stop(); }
 
 /* ---- the settings ---- */
 
+/* the sound and the volume, kept for next time (NVS "humble") */
+static void keep(const char *key, int v)
+{
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    if (nvs_open("humble", NVS_READWRITE, &h) == ESP_OK) { nvs_set_i32(h, key, v); nvs_commit(h); nvs_close(h); }
+#else
+    (void)key; (void)v;
+#endif
+}
+static int kept(const char *key, int dflt)
+{
+    int32_t v = dflt;
+#ifdef ESP_PLATFORM
+    nvs_handle_t h;
+    if (nvs_open("humble", NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, key, &v); nvs_close(h); }
+#endif
+    return (int)v;
+}
 static void lit(lv_obj_t *b, bool on)
 {
     lv_obj_set_style_bg_color(b, lv_color_hex(on ? C_ACCENT : C_KEY), 0);
@@ -326,6 +346,7 @@ static void sound_cb(lv_event_t *e)
 {
     const int n = player_sound_count(), d = (int)(intptr_t)lv_event_get_user_data(e);
     player_set_sound((player_sound() + d + n) % n);
+    keep("sound", player_sound());
     show_settings();
 }
 static void bpm_cb(lv_event_t *e)
@@ -337,7 +358,12 @@ static void bpm_cb(lv_event_t *e)
 }
 static void grid_cb(lv_event_t *e) { s_grid_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
 static void key_cb(lv_event_t *e) { s_key_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
-static void volume_cb(lv_event_t *e) { audio_out_volume(lv_slider_get_value(lv_event_get_target_obj(e))); }
+static void volume_cb(lv_event_t *e)
+{
+    lv_obj_t *s = lv_event_get_target_obj(e);
+    player_volume(lv_slider_get_value(s));              /* (heard as it moves; kept when let go) */
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) keep("volume", lv_slider_get_value(s));
+}
 
 /* ---- the recordings on the card (humble/ on it) ---- */
 
@@ -486,7 +512,10 @@ void ui_start(void)
     s_key[0] = kit_button(scr, 676, y2, 70, 56, "Off", key_cb, (void *)(intptr_t)0);
     s_key[1] = kit_button(scr, 752, y2, 70, 56, "Auto", key_cb, (void *)(intptr_t)1);
     kit_text(scr, 846, y2 - 4, &lv_font_montserrat_12, C_DIM, "Volume");
-    kit_slider(scr, 846, y2 + 24, 160, 0, 100, 60, volume_cb);
+    player_set_sound(kept("sound", 0));
+    player_volume(kept("volume", 70));
+    lv_obj_t *vs = kit_slider(scr, 846, y2 + 24, 160, 0, 100, player_get_volume(), volume_cb);
+    lv_obj_add_event_cb(vs, volume_cb, LV_EVENT_RELEASED, NULL);
     kit_text(scr, 16, 600 - 22, &lv_font_montserrat_12, C_DIM,
              "Tap the roll to hear a note. Recordings: WAV files in the humble folder on the card. The faint line is the humming; the bars, the notes found.");
     show_settings();

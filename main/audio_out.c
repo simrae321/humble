@@ -165,7 +165,7 @@ bool audio_out_start(void)
     s_codec = esp_codec_dev_new(&dc);
     esp_codec_dev_sample_info_t fs = { .bits_per_sample = 16, .channel = 2, .channel_mask = 0, .sample_rate = AUDIO_RATE };
     if (!s_codec || esp_codec_dev_open(s_codec, &fs) != ESP_CODEC_DEV_OK) { ESP_LOGE(TAG, "codec didn't open"); return false; }
-    esp_codec_dev_set_out_vol(s_codec, 60);
+    esp_codec_dev_set_out_vol(s_codec, 85);             /* (fixed: the volume is the player's own, digital) */
 
     /* the PCM5102A on the header: the same rate and queue, 32-bit slots, no master clock */
     i2s_chan_config_t dcc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);

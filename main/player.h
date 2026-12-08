@@ -27,5 +27,7 @@ void player_stop(void);
 bool player_idle(void);                                 /* stopped, and not using the humming */
 double player_pos(void);                                /* seconds, while playing; -1 stopped */
 void player_preview(int note, bool on);                 /* a note on its own (a tap on the roll) */
+void player_volume(int percent);                        /* 0..100, digital: every output (glides, no clicks) */
+int player_get_volume(void);
 
 void player_render(float *l, float *r, int n);          /* n: a multiple of FM_BLOCK */
