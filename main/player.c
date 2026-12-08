@@ -147,10 +147,14 @@ void player_render(float *l, float *r, int n)
         for (int k = 0; k < FM_BLOCK; k++) l[b + k] = blk[k] * 3.0f;   /* (a carrier at full: about -20 dB) */
         if (s) {
             if (s_hum_used) {                           /* the humming: HUM_RATE, read between its samples */
+                const double p0 = s_t * HUM_RATE;      /* (a double once a block; floats for each sample) */
+                const int i0 = (int)p0;
+                const float f0 = (float)(p0 - i0), inc = (float)HUM_RATE / s_rate;
                 for (int k = 0; k < FM_BLOCK; k++) {
-                    const double p = (s_t + k / (double)s_rate) * HUM_RATE;
-                    const int i = (int)p;
-                    if (i >= 0 && i + 1 < s->hum_len) l[b + k] += (float)(s->hum[i] + (s->hum[i + 1] - s->hum[i]) * (p - i)) * 1.5f;
+                    const float p = f0 + k * inc;
+                    const int i = i0 + (int)p;
+                    const float fr = p - (int)p;
+                    if (i >= 0 && i + 1 < s->hum_len) l[b + k] += (s->hum[i] + (s->hum[i + 1] - s->hum[i]) * fr) * 1.5f;
                 }
             }
             s_t += dt;

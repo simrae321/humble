@@ -30,10 +30,13 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#define NOW_MS() ((long)(esp_timer_get_time() / 1000))
 #define BIG_ALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
 static const char *TAG = "ui";
 #else
 #define BIG_ALLOC(n) malloc(n)
+#define NOW_MS() 0L
 #endif
 
 #define C_HUM   0x23707C                /* the humming's line (it shows on the notes and off them) */
@@ -86,6 +89,9 @@ static void job_run(void *arg)
     job_t *j = arg;
     j->err[0] = 0;
     j->hum = NULL;
+    const long t0 = NOW_MS();
+    long t_read = 0;
+    (void)t_read;                           /* (in the log, on the device only) */
     if (!j->path[0]) j->hum = demo_humming(&j->hum_len);
     else {
         char msg[48];
@@ -94,6 +100,7 @@ static void job_run(void *arg)
             int n = 0, rate = 0;
             float *x = wav_read(j->path, &n, &rate, j->err, sizeof(j->err));
             sd_unmount();
+            t_read = NOW_MS() - t0;
             if (x) {
                 j->hum = wav_resample(x, n, rate, HUM_RATE, &j->hum_len);
                 free(x);
@@ -108,22 +115,31 @@ static void job_run(void *arg)
         j->nf = 0;
         if (j->fr && a) {
             hum_analyser_init(a);
-            hum_feed(a, j->hum, j->hum_len, got_frame, j);
+            for (int i = 0; i < j->hum_len; i += HUM_RATE / 4) {   /* a quarter of a second at a time, then a pause */
+                hum_feed(a, j->hum + i, j->hum_len - i < HUM_RATE / 4 ? j->hum_len - i : HUM_RATE / 4, got_frame, j);
+                if (wav_pause) wav_pause();
+            }
         } else {
             snprintf(j->err, sizeof(j->err), "not enough memory");
             free(j->hum); j->hum = NULL;
             free(j->fr); j->fr = NULL;
         }
         free(a);
+#ifdef ESP_PLATFORM
+        ESP_LOGI(TAG, "%s: %.1f s of humming, %d frames; read in %ld ms, all done in %ld ms",
+                 j->path[0] ? j->path : "the demo tune", (double)j->hum_len / HUM_RATE, j->nf, t_read, NOW_MS() - t0);
+#endif
     } else if (!j->err[0]) snprintf(j->err, sizeof(j->err), "not enough memory");
     s_job_state = 2;
 }
 
 #ifdef ESP_PLATFORM
 static TaskHandle_t s_worker;
+static void pause_a_tick(void) { vTaskDelay(1); }   /* (the idle task and the start-up get their turn) */
 static void worker(void *arg)                   /* (made once and kept: a PSRAM-stack task mustn't delete itself) */
 {
     (void)arg;
+    wav_pause = pause_a_tick;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         job_run(&s_job);
@@ -138,8 +154,9 @@ static void job_start(const char *path)
     s_job_state = 1;
     lv_label_set_text(s_status, path ? "Reading the recording ..." : "Making the demo tune ...");
 #ifdef ESP_PLATFORM
-    /* (on core 0 with the screen, below it: the sound on core 1 is never held up) */
-    if (!s_worker && xTaskCreatePinnedToCoreWithCaps(worker, "hum", 8192, NULL, 2, &s_worker, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+    /* (on core 0 with the screen, below it: the sound on core 1 is never held up; it pauses a tick
+     * every quarter second of humming, so the idle task's watchdog is fed) */
+    if (!s_worker && xTaskCreatePinnedToCoreWithCaps(worker, "hum", 8192, NULL, 1, &s_worker, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         s_worker = NULL;
         s_job_state = 0;
         lv_label_set_text(s_status, "Couldn't start reading it (memory)");

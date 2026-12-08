@@ -72,26 +72,44 @@ float *wav_read(const char *path, int *frames, int *rate, char *err, int errcap)
     return x;
 }
 
+void (*wav_pause)(void);
+
+#define RS_HALF 32                      /* the filter: 64 taps ... */
+#define RS_PHASES 256                   /* ... worked out at 256 points between two samples */
 float *wav_resample(const float *x, int n, int rate, int to, int *out_n)
 {
     const int m = (int)((double)n * to / rate);
     float *y = malloc(sizeof(float) * (size_t)(m ? m : 1));
     if (!y) { *out_n = 0; return NULL; }
     if (rate == to) { memcpy(y, x, sizeof(float) * (size_t)n); *out_n = n; return y; }
+    float *tab = malloc(sizeof(float) * RS_PHASES * 2 * RS_HALF);   /* (64 KB, made once; each row adds to 1) */
+    if (!tab) { free(y); *out_n = 0; return NULL; }
     const double ratio = (double)rate / to, fc = 0.45 / (ratio > 1 ? ratio : 1);
-    const int half = 32;
-    for (int i = 0; i < m; i++) {
-        const double c = i * ratio;
-        const int c0 = (int)floor(c);
-        double s = 0, ws = 0;
-        for (int k = c0 - half + 1; k <= c0 + half; k++) {
-            if (k < 0 || k >= n) continue;
-            const double t = k - c, win = 0.5 + 0.5 * cos(M_PI * t / half);
-            const double h = (t == 0 ? 2 * fc : sin(2 * M_PI * fc * t) / (M_PI * t)) * win;
-            s += h * x[k]; ws += h;
+    for (int p = 0; p < RS_PHASES; p++) {
+        const double frac = (double)p / RS_PHASES;
+        double sum = 0;
+        for (int j = 0; j < 2 * RS_HALF; j++) {
+            const double t = (j - RS_HALF + 1) - frac, win = 0.5 + 0.5 * cos(M_PI * t / RS_HALF);
+            const double h = (fabs(t) < 1e-9 ? 2 * fc : sin(2 * M_PI * fc * t) / (M_PI * t)) * win;
+            tab[p * 2 * RS_HALF + j] = (float)h;
+            sum += h;
         }
-        y[i] = (float)(ws != 0 ? s / ws : 0);
+        for (int j = 0; j < 2 * RS_HALF; j++) tab[p * 2 * RS_HALF + j] = (float)(tab[p * 2 * RS_HALF + j] / sum);
     }
+    /* where each output sample falls: a whole sample and 32-bit fraction, stepped without doubles */
+    const uint64_t step = (uint64_t)((double)rate / to * 4294967296.0);
+    uint64_t pos = 0;
+    for (int i = 0; i < m; i++, pos += step) {
+        const int c0 = (int)(pos >> 32), p = (int)((pos >> 24) & (RS_PHASES - 1));
+        const float *h = tab + p * 2 * RS_HALF;
+        float s = 0;
+        const int k0 = c0 - RS_HALF + 1;
+        if (k0 >= 0 && k0 + 2 * RS_HALF <= n) for (int j = 0; j < 2 * RS_HALF; j++) s += h[j] * x[k0 + j];
+        else for (int j = 0; j < 2 * RS_HALF; j++) if (k0 + j >= 0 && k0 + j < n) s += h[j] * x[k0 + j];   /* (the ends) */
+        y[i] = s;
+        if (wav_pause && (i & 8191) == 8191) wav_pause();
+    }
+    free(tab);
     *out_n = m;
     return y;
 }

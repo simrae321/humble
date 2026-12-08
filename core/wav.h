@@ -9,6 +9,7 @@
 float *wav_read(const char *path, int *frames, int *rate, char *err, int errcap);
 
 /* To HUM_RATE (a windowed-sinc low-pass at the new rate's limit). Free it with free(). */
+extern void (*wav_pause)(void);         /* if set, called now and then during long work (the device: a moment for other tasks) */
 float *wav_resample(const float *x, int n, int rate, int to_rate, int *out_n);
 
 /* A 16-bit mono WAV (the device's recordings). */

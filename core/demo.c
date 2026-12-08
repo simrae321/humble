@@ -23,23 +23,29 @@ float *demo_humming(int *n)
         on[i] = DEMO_BEAT1 + TUNE[i].beat * spb + JIT[i];
         off[i] = DEMO_BEAT1 + (TUNE[i].beat + TUNE[i].beats) * spb - 0.05;
     }
-    double ph = 0;
+    /* (single precision throughout: the P4 does doubles in software, about a hundred times slower) */
+    float ph = 0;
     unsigned seed = 7;
+    int i = -1;
     for (int k = 0; k < *n; k++) {
-        const double t = (double)k / HUM_RATE;
-        int i = -1;
-        for (int j = 0; j < NT; j++) if (t >= on[j] && t < off[j]) i = j;
-        double a = 0, p = 0;
-        if (i >= 0) {
-            const double since = t - on[i];
-            p = TUNE[i].note + 0.25 + 0.18 * sin(2 * M_PI * 5.5 * t);
-            if (i > 0 && on[i] - off[i - 1] < 0.08 && since < 0.05) p += (TUNE[i - 1].note - TUNE[i].note) * (1 - since / 0.05);
-            a = fmin(1, since / 0.025) * fmin(1, (off[i] - t) / 0.04) * TUNE[i].loud;
+        const float t = (float)k / HUM_RATE;
+        while (i + 1 < NT && t >= (float)on[i + 1]) i++;   /* the note now (they're in order) */
+        float a = 0, p = 0;
+        if (i >= 0 && t < (float)off[i]) {
+            const float since = t - (float)on[i];
+            p = TUNE[i].note + 0.25f + 0.18f * sinf(2 * (float)M_PI * 5.5f * t);
+            if (i > 0 && on[i] - off[i - 1] < 0.08 && since < 0.05f) p += (TUNE[i - 1].note - TUNE[i].note) * (1 - since / 0.05f);
+            a = fminf(1, since / 0.025f) * fminf(1, ((float)off[i] - t) / 0.04f) * TUNE[i].loud;
         }
-        if (a > 0) ph += 2 * M_PI * 440 * pow(2, (p - 69) / 12) / HUM_RATE;
+        if (a > 0) {
+            ph += 2 * (float)M_PI * 440 * exp2f((p - 69) / 12) / HUM_RATE;
+            if (ph > 2 * (float)M_PI) ph -= 2 * (float)M_PI;
+        }
+        const float s1 = sinf(ph), c1 = cosf(ph);   /* the harmonics from these two */
+        const float s2 = 2 * s1 * c1, c2 = 1 - 2 * s1 * s1, s3 = s1 * (3 - 4 * s1 * s1), s4 = 2 * s2 * c2;
         seed = seed * 1103515245u + 12345u;
-        const double breath = (((seed >> 8) & 0xFFFF) / 32768.0 - 1) * (0.002 + 0.01 * a);
-        x[k] = (float)(0.3 * a * (sin(ph) + 0.45 * sin(2 * ph) + 0.2 * sin(3 * ph) + 0.08 * sin(4 * ph)) + breath);
+        const float breath = (((seed >> 8) & 0xFFFF) / 32768.0f - 1) * (0.002f + 0.01f * a);
+        x[k] = 0.3f * a * (s1 + 0.45f * s2 + 0.2f * s3 + 0.08f * s4) + breath;
     }
     return x;
 }
