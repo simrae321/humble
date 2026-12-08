@@ -177,10 +177,21 @@ int hum_notes(const hum_frame_t *fr, int nf, const hum_settings_t *s, hum_note_t
         for (int j = i - 2; j <= i + 2; j++) if (j >= 0 && j < nf && p[j] > 0) w[k++] = p[j];
         tmp[i] = median(w, k);
     }
-    for (int i = 0; i < nf; i++) {      /* one silent frame inside a note is bridged */
-        p[i] = tmp[i];
+    for (int i = 0; i < nf; i++) p[i] = tmp[i];
+    /* A short gap in the pitch inside a held note (a real voice loses its clear pitch for 20-30 ms now and
+     * then): bridged, if it's at most 4 frames, the level holds up through it (no dip: that would be the
+     * same note again), and the pitch either side is the same note. */
+    for (int i = 1; i < nf; i++) {
+        if (p[i] != 0 || p[i - 1] == 0) continue;
+        int k = i;
+        while (k < nf && k - i < 5 && p[k] == 0) k++;
+        if (k >= nf || p[k] == 0 || k - i > 4 || fabsf(p[k] - p[i - 1]) >= 1.0f) continue;
+        float lo = 999, edge = fminf(fr[i - 1].level, fr[k].level);
+        for (int q = i; q < k; q++) lo = fminf(lo, fr[q].level);
+        if (lo <= gate || lo < edge - s->dip_db) continue;
+        for (int q = i; q < k; q++) p[q] = p[i - 1] + (p[k] - p[i - 1]) * (float)(q - i + 1) / (float)(k - i + 1);
+        i = k;
     }
-    for (int i = 1; i + 1 < nf; i++) if (p[i] == 0 && p[i - 1] > 0 && p[i + 1] > 0) p[i] = 0.5f * (p[i - 1] + p[i + 1]);
 
     /* the segments: voiced runs, split where the pitch moves and stays, and at dips in level */
     const int hold = (int)lroundf(s->split_hold_s * 100) < 2 ? 2 : (int)lroundf(s->split_hold_s * 100);
@@ -234,8 +245,11 @@ int hum_notes(const hum_frame_t *fr, int nf, const hum_settings_t *s, hum_note_t
         float lo = 999, hi = -999;              /* how far its pitch moves (a slide keeps moving) */
         for (int q = a + 1; q < b - 1; q++) if (p[q] > 0) { lo = fminf(lo, p[q]); hi = fmaxf(hi, p[q]); }
         const bool slide = off - on < 0.16 && hi - lo > 0.9f;
-        if (off - on < s->min_note_s || slide) {   /* too short for a note, or a slide: into the next if it runs on */
-            if (k + 1 < ns && seg[k + 1].a == b && seg[k + 1].by_pitch) seg[k + 1].a = a;
+        const bool runs_on = k + 1 < ns && seg[k + 1].a == b && seg[k + 1].by_pitch;   /* the next starts where it ends */
+        /* a scoop: a short start a little off the note that follows, at least twice as long */
+        const bool scoop = runs_on && off - on < 0.11 && seg[k + 1].b - seg[k + 1].a >= 2 * (b - a);
+        if (off - on < s->min_note_s || slide || scoop) {   /* too short, a slide or a scoop: into the next if it runs on */
+            if (runs_on) { seg[k + 1].a = a; seg[k + 1].by_pitch = seg[k].by_pitch; }   /* (it starts as this one did) */
             continue;
         }
         int m = 0;
@@ -244,7 +258,9 @@ int hum_notes(const hum_frame_t *fr, int nf, const hum_settings_t *s, hum_note_t
         if (m == 0) continue;
         float lv = -180;
         for (int q = a; q < b; q++) lv = fmaxf(lv, fr[q].level);
-        notes[n] = (hum_note_t){ on, off, median(tmp, m), 0, lv, 0, 0, 0 };
+        int a_on = a;                           /* after silence: from where it starts to sound (its pitch clear a little later) */
+        while (!seg[k].by_pitch && a_on > 0 && a - a_on < 4 && p[a_on - 1] == 0 && fr[a_on - 1].level > gate + 6) a_on--;
+        notes[n] = (hum_note_t){ on - (a - a_on) * (double)HUM_HOP / HUM_RATE, off, median(tmp, m), 0, lv, 0, 0, 0 };
         if (by_pitch) by_pitch[n] = seg[k].by_pitch;
         n++;
     }
