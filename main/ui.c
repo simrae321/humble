@@ -5,6 +5,7 @@
  *   | the piano roll: the humming's pitch (a faint line) and the notes found (bars), beats and  |
  *   | bars behind; a tap plays the note under the finger                                        |
  *   +------------------------------------------------------------------------------------------+
+ *   [Add]  G4: step 8, 4 long  [Pitch v][Pitch ^][< Move][Move >][Shorter][Longer][Delete][Undo]
  *   [Play notes] [Play humming] [Play both] [Stop]            [<] TINE PIANO [>]    Volume ----
  *   Tempo [-] 100 BPM [+]    Grid [Off] [1/8] [1/16]    Key [Off] [Auto]    [Click]    Volume ----
  *   Microphone: MPM-1000U, 48 kHz 16-bit  ====
@@ -12,6 +13,10 @@
  * Record: a bar's count-in on the click at the tempo shown, then the take (the click goes on through it
  * unless Click is off) until Stop. Beat 1 is the bar after the count-in. The take is kept on the card
  * as "Take NNN.wav" in the humble folder.
+ *
+ * Fixing the notes: tap a note to choose it (it sounds, and is outlined), then the row under the roll
+ * changes it; Add, then a tap on the roll, puts in a missed one. Tempo, Grid and Key find the notes
+ * again, so after an edit they ask for a second tap first.
  *
  * A recording is read and its pitch worked out away from the screen's task (a long one takes a few
  * seconds); the notes are found again whenever a setting changes (that's quick). */
@@ -26,6 +31,7 @@
 #include "demo.h"
 #include "mic.h"
 #include "mic_core.h"
+#include "notes_edit.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,10 +60,18 @@ static const char *TAG = "ui";
 #define ROLL_X 56                       /* the roll: note names in the margin to its left */
 #define ROLL_Y 76
 #define ROLL_W (1008 - ROLL_X)
-#define ROLL_H 300
+#define ROLL_H 246
+#define TOOL_Y (ROLL_Y + ROLL_H + 8)    /* the row that fixes notes */
 
 static lv_obj_t *s_status, *s_roll, *s_head, *s_sound, *s_bpm, *s_grid[3], *s_key[2], *s_play[3], *s_list;
 static lv_obj_t *s_rec, *s_click, *s_mic, *s_meter;
+static lv_obj_t *s_add, *s_sel_lbl, *s_ed[6], *s_undo;  /* the row that fixes notes (s_ed: pitch -/+, move -/+, length -/+, delete) */
+static lv_obj_t *s_del;
+static int s_sel = -1;                  /* the note chosen (-1: none) */
+static bool s_adding, s_edited;
+static uint32_t s_warned;               /* when Tempo, Grid or Key last warned that edits would go */
+static int s_blip = -1;                 /* a note heard after a change, and when it ends */
+static uint32_t s_blip_at;
 static int s_rec_state;                 /* 0 not recording, 1 the count-in, 2 recording */
 static bool s_click_on = true;          /* the click through the take (the count-in always clicks) */
 #define COUNT_IN 4
@@ -222,12 +236,17 @@ static void settings_from_screen(void)
 }
 
 static void draw_roll(void);
+static void show_tools(void);
 
 static void find_notes(void)
 {
     if (!s_fr) return;
     settings_from_screen();
     s_n = hum_notes(s_fr, s_nf, &s_set, s_notes, MAX_NOTES, &s_res);
+    s_sel = -1;                                         /* a fresh list: nothing chosen, no edits */
+    s_adding = false;
+    s_edited = false;
+    ned_undo_clear();
     static const char *const nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     char b[160], k[24] = "";
     if (s_res.key >= 0) snprintf(k, sizeof(k), ", in %s %s", nm[s_res.key], s_res.minor ? "minor" : "major");
@@ -237,6 +256,7 @@ static void find_notes(void)
     if (s_n == 0) snprintf(b, sizeof(b), "%s: no notes found (too quiet, or no clear pitch?)", s_title);
     lv_label_set_text(s_status, b);
     draw_roll();
+    show_tools();
 }
 
 /* ---- the piano roll ---- */
@@ -271,6 +291,7 @@ static void draw_roll(void)
     }
     if (lo > hi) { lo = 55; hi = 72; }
     lo -= 2; hi += 2;
+    if (s_edited) { if (s_lo < lo) lo = s_lo; if (s_hi > hi) hi = s_hi; }   /* (while fixing: it only grows, so rows stay under the finger) */
     while (hi - lo + 1 < 18) { lo--; if (hi - lo + 1 < 18) hi++; }
     if (hi - lo + 1 > 48) hi = lo + 47;
     s_lo = lo; s_hi = hi;
@@ -298,6 +319,15 @@ static void draw_roll(void)
         rect(x0, y0, x1 - 1, y1, lv_color_to_u16(c));
         rect(x0, y0, x0 + 2, y1, px(0xFFFFFF));         /* (its start, clear even when notes touch) */
     }
+    if (s_sel >= 0 && s_sel < s_n) {                    /* the note chosen: outlined, over the others */
+        double on, off;
+        hum_note_place(&s_notes[s_sel], &s_set, s_res.beat1_s, &on, &off);
+        const int x0 = t_x(on) - 2, x1 = (t_x(off) < t_x(on) + 3 ? t_x(on) + 3 : t_x(off)) + 2;
+        const int y0 = n_y((float)s_notes[s_sel].note) - 1, y1 = n_y((float)s_notes[s_sel].note - 1) + 1;
+        const uint16_t w = px(0xFFFFFF), f = px(0xFFD27A);
+        rect(x0, y0, x1, y1, w);
+        rect(x0 + 2, y0 + 2, x1 - 2, y1 - 2, f);
+    }
     const uint16_t ch = px(C_HUM);                      /* the humming over them: where it had a pitch */
     for (int i = 0; i < s_nf; i++) {
         const hum_frame_t *f = &s_fr[i];
@@ -308,7 +338,7 @@ static void draw_roll(void)
     lv_obj_invalidate(s_roll);
     for (int k = 0; k < 48; k++) {                      /* the note names: all of them, or the Cs when crowded */
         const int note = s_lo + k;
-        const bool show = note <= s_hi && (rh >= 14 || note % 12 == 0);
+        const bool show = note <= s_hi && (rh >= 12 || note % 12 == 0);
         if (!show) { lv_obj_add_flag(s_names[k], LV_OBJ_FLAG_HIDDEN); continue; }
         char b[8];
         lv_label_set_text(s_names[k], hum_note_name(note, b, sizeof(b)));
@@ -318,6 +348,8 @@ static void draw_roll(void)
 }
 
 static int s_preview = -1;              /* a note held under a finger on the roll */
+static bool s_held_note;                /* the finger went down on a note (or added one): no sliding through the rows */
+static void edited(void);
 static void roll_cb(lv_event_t *e)
 {
     const lv_event_code_t code = lv_event_get_code(e);
@@ -327,6 +359,21 @@ static void roll_cb(lv_event_t *e)
         lv_area_t a;
         lv_obj_get_coords(s_roll, &a);
         const int note = s_hi - (int)((p.y - a.y1) / row_h());
+        if (code == LV_EVENT_PRESSED && s_fr && !s_rec_state) {
+            const double t = (double)(p.x - a.x1) / ROLL_W * s_len_s;
+            s_held_note = false;
+            if (s_adding) {                             /* a missed note, here */
+                ned_undo_push(s_notes, s_n);
+                const int i = ned_add(s_notes, &s_n, MAX_NOTES, t, note, &s_set, s_res.beat1_s);
+                if (i >= 0) { s_sel = i; s_held_note = true; }
+                s_adding = false;
+                edited();
+            } else {                                    /* a note chosen, or none */
+                const int i = ned_hit(s_notes, s_n, &s_set, s_res.beat1_s, t, note, 6.0 * s_len_s / ROLL_W);
+                if (i != s_sel) { s_sel = i; draw_roll(); show_tools(); }
+                s_held_note = i >= 0;
+            }
+        } else if (s_held_note) return;
         if (note == s_preview) return;
         if (s_preview >= 0) player_preview(s_preview, false);
         s_preview = note;
@@ -407,15 +454,101 @@ static void sound_cb(lv_event_t *e)
     keep("sound", player_sound());
     show_settings();
 }
+/* Tempo, Grid and Key find the notes again: after an edit, the first tap only warns */
+static bool edits_may_go(void)
+{
+    if (!s_edited || (s_warned && lv_tick_elaps(s_warned) < 4000)) { s_warned = 0; return true; }
+    s_warned = lv_tick_get();
+    lv_label_set_text(s_status, "That finds the notes again, and your edits would go: tap it again to go ahead (or Undo them first)");
+    return false;
+}
 static void bpm_cb(lv_event_t *e)
 {
+    if (!edits_may_go()) return;
     s_bpm_v += (int)(intptr_t)lv_event_get_user_data(e);
     s_bpm_v = s_bpm_v < 40 ? 40 : s_bpm_v > 240 ? 240 : s_bpm_v;
     show_settings();
     find_notes();
 }
-static void grid_cb(lv_event_t *e) { s_grid_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
-static void key_cb(lv_event_t *e) { s_key_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
+static void grid_cb(lv_event_t *e) { if (!edits_may_go()) return; s_grid_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
+static void key_cb(lv_event_t *e) { if (!edits_may_go()) return; s_key_v = (int)(intptr_t)lv_event_get_user_data(e); show_settings(); find_notes(); }
+
+/* ---- fixing the notes ---- */
+
+static void blip(int note)                              /* a changed note heard for a moment */
+{
+    if (s_blip >= 0) player_preview(s_blip, false);
+    s_blip = note;
+    s_blip_at = lv_tick_get();
+    player_preview(note, true);
+}
+
+static void show_tools(void)
+{
+    if (!s_add) return;
+    const bool chosen = s_sel >= 0 && s_sel < s_n && !s_rec_state;
+    char b[48] = "Tap a note to fix it";
+    if (s_adding) snprintf(b, sizeof(b), "Tap where it goes");
+    else if (chosen) {
+        char nb[8];
+        const hum_note_t *n = &s_notes[s_sel];
+        hum_note_name(n->note, nb, sizeof(nb));
+        if (s_set.bpm > 0 && s_set.grid > 0) snprintf(b, sizeof(b), "%s  step %d, %d long", nb, n->q_on, n->q_len);
+        else snprintf(b, sizeof(b), "%s  %.2f s, %.2f long", nb, n->on, n->off - n->on);
+    }
+    lv_label_set_text(s_sel_lbl, b);
+    for (int i = 0; i < 6; i++) lv_obj_set_style_opa(s_ed[i], chosen ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_opa(s_del, chosen ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_opa(s_undo, ned_undo_depth() ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_opa(s_add, s_fr && !s_rec_state ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_bg_color(s_add, lv_color_hex(s_adding ? C_ACCENT : C_KEY), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_add, 0), lv_color_hex(s_adding ? C_BG : C_TEXT), 0);
+}
+
+static void edited(void)                                /* after a change: shown, and the status says so */
+{
+    s_edited = ned_undo_depth() > 0;
+    s_warned = 0;
+    char b[120];
+    snprintf(b, sizeof(b), "%s: %d note%s%s", s_title, s_n, s_n == 1 ? "" : "s", s_edited ? " (edited)" : "");
+    lv_label_set_text(s_status, b);
+    draw_roll();
+    show_tools();
+}
+
+static void tool_cb(lv_event_t *e)                      /* pitch, move, length (-/+), delete */
+{
+    const int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (s_sel < 0 || s_sel >= s_n || s_rec_state) return;
+    ned_undo_push(s_notes, s_n);
+    switch (k) {
+    case 0: s_sel = ned_pitch(s_notes, s_n, s_sel, -1); break;
+    case 1: s_sel = ned_pitch(s_notes, s_n, s_sel, 1); break;
+    case 2: s_sel = ned_move(s_notes, s_n, s_sel, -1, &s_set, s_res.beat1_s); break;
+    case 3: s_sel = ned_move(s_notes, s_n, s_sel, 1, &s_set, s_res.beat1_s); break;
+    case 4: s_sel = ned_length(s_notes, s_n, s_sel, -1, &s_set); break;
+    case 5: s_sel = ned_length(s_notes, s_n, s_sel, 1, &s_set); break;
+    case 6: s_sel = ned_delete(s_notes, &s_n, s_sel); break;
+    }
+    if (k <= 1 && s_sel >= 0) blip(s_notes[s_sel].note);   /* (a new pitch: heard) */
+    edited();
+}
+
+static void add_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_fr || s_rec_state) return;
+    s_adding = !s_adding;
+    show_tools();
+}
+
+static void undo_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_rec_state || !ned_undo_pop(s_notes, &s_n, MAX_NOTES)) return;
+    s_sel = -1;
+    edited();
+}
 static void volume_cb(lv_event_t *e)
 {
     lv_obj_t *s = lv_event_get_target_obj(e);
@@ -492,6 +625,9 @@ static void let_go_of_take(void)                        /* (the one shown: nothi
     free(s_hum); s_hum = NULL; s_hum_len = 0;
     free(s_fr); s_fr = NULL; s_nf = 0;
     s_n = 0;
+    s_sel = -1; s_adding = false; s_edited = false;
+    ned_undo_clear();
+    show_tools();
 }
 
 static void rec_stop(void)
@@ -601,6 +737,7 @@ static void tick_cb(lv_timer_t *t)
         }
     }
     rec_tick();
+    if (s_blip >= 0 && lv_tick_elaps(s_blip_at) > 350) { player_preview(s_blip, false); s_blip = -1; }
     if (s_rec_state) return;
     const double pos = player_pos();
     if (pos >= 0 && s_len_s > 0) {
@@ -645,7 +782,20 @@ void ui_start(void)
     lv_obj_add_flag(s_head, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s_head, LV_OBJ_FLAG_CLICKABLE);
 
-    const int y1 = ROLL_Y + ROLL_H + 22;                /* playing; the sound; the volume */
+    {                                                   /* fixing the notes */
+        const int y = TOOL_Y, h = 50;
+        s_add = kit_button(scr, 16, y, 84, h, LV_SYMBOL_PLUS " Add", add_cb, NULL);
+        s_sel_lbl = kit_text(scr, 112, y + 15, &lv_font_montserrat_16, C_TEXT, "");
+        lv_obj_set_width(s_sel_lbl, 196);
+        lv_label_set_long_mode(s_sel_lbl, LV_LABEL_LONG_DOT);
+        static const char *const tn[6] = { LV_SYMBOL_DOWN " Pitch", LV_SYMBOL_UP " Pitch", LV_SYMBOL_LEFT " Move",
+                                           "Move " LV_SYMBOL_RIGHT, "Shorter", "Longer" };
+        for (int i = 0; i < 6; i++) s_ed[i] = kit_button(scr, 314 + i * 92, y, 86, h, tn[i], tool_cb, (void *)(intptr_t)i);
+        s_del = kit_button(scr, 866, y, 66, h, LV_SYMBOL_TRASH, tool_cb, (void *)(intptr_t)6);
+        s_undo = kit_button(scr, 938, y, 70, h, "Undo", undo_cb, NULL);
+    }
+
+    const int y1 = TOOL_Y + 60;                         /* playing; the sound; the volume */
     s_play[0] = kit_button(scr, 16, y1, 140, 60, LV_SYMBOL_PLAY "  Notes", play_cb, (void *)(intptr_t)PLAY_NOTES);
     s_play[1] = kit_button(scr, 164, y1, 150, 60, LV_SYMBOL_PLAY "  Humming", play_cb, (void *)(intptr_t)PLAY_HUMMING);
     s_play[2] = kit_button(scr, 322, y1, 120, 60, LV_SYMBOL_PLAY "  Both", play_cb, (void *)(intptr_t)(PLAY_NOTES | PLAY_HUMMING));
@@ -661,7 +811,7 @@ void ui_start(void)
     s_sound = kit_centred(sb, 26, 176, &lv_font_montserrat_22, C_TEXT, "");
     kit_button(scr, 952, y1, 56, 60, LV_SYMBOL_RIGHT, sound_cb, (void *)(intptr_t)1);
 
-    const int y2 = y1 + 82;                             /* the settings */
+    const int y2 = y1 + 74;                             /* the settings */
     kit_text(scr, 16, y2 + 16, &lv_font_montserrat_16, C_DIM, "Tempo");
     kit_button(scr, 80, y2, 56, 56, "-", bpm_cb, (void *)(intptr_t)-1);
     lv_obj_t *tb = kit_box(scr, 140, y2, 120, 56, C_PANEL);
@@ -684,8 +834,9 @@ void ui_start(void)
     s_mic = kit_text(scr, 16, 600 - 22, &lv_font_montserrat_12, C_DIM, "");
     s_meter = kit_bar(scr, 330, 600 - 19, 120, 8, -60, 0, C_OK);
     kit_text(scr, 470, 600 - 22, &lv_font_montserrat_12, C_DIM,
-             "Tap the roll to hear a note. The thin line is the humming; the bars, the notes found.");
+             "Tap a note to fix it; tap between notes to hear a pitch. The thin line is the humming.");
     show_settings();
+    show_tools();
     lv_timer_create(tick_cb, 30, NULL);
     snprintf(s_title, sizeof(s_title), "Demo tune");
     job_start(NULL);                                    /* something to see straight away */
@@ -693,3 +844,13 @@ void ui_start(void)
     ESP_LOGI(TAG, "screen ready");
 #endif
 }
+
+#ifndef ESP_PLATFORM
+/* (the PC's screen test: where on the screen a time and note are on the roll, and the notes shown) */
+void ui_test_roll_xy(double t, int note, int *x, int *y)
+{
+    *x = ROLL_X + t_x(t);
+    *y = ROLL_Y + n_y((float)note) + (int)(row_h() / 2);
+}
+const hum_note_t *ui_test_notes(int *n, int *sel) { *n = s_n; *sel = s_sel; return s_notes; }
+#endif
