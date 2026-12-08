@@ -32,6 +32,9 @@ on the header, if one is fitted, as on Sienna 16).
   through the changes (30 of them). With the grid off, notes move and stretch by a 16th of a beat.
   Tempo, Grid and Key find the notes again from the humming, so after an edit they ask for a second
   tap first.
+- **Save:** the notes shown, with any fixes, as a standard MIDI file (format 0, 480 ticks a beat, the
+  tempo, each note's loudness as its velocity) beside the take in the `humble` folder, with the same
+  name: `Take 003.wav` gives `Take 003.mid`, the demo `Demo tune.mid`. Saving again replaces it.
 - **Sound:** Sienna 16's built-in FM sounds (Tine Piano, Round Bass, Glass Bell, Brass Sect,
   Drawbars, Soft Strings, Wood Mallet). **Volume.**
 - **Tempo, Grid** (off, 1/8, 1/16) and **Key** (off, or found from the notes): the notes are found
@@ -94,5 +97,5 @@ a click at a known tempo. Then:
 2. **The built-in sound** (done): the device shows and plays the demo tune and recordings on the card.
 3. **The microphone** (done): the USB microphone, a count-in and click, Record, the humming shown as it
    comes, and each take saved.
-4. **The result:** fixing notes on the roll (this), and the MIDI file saved to the SD card.
+4. **The result:** fixing notes on the roll (done), and the MIDI file saved to the SD card (this).
 5. **Out to a synth:** MIDI out (DIN/TRS or over Wi-Fi).

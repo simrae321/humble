@@ -1,6 +1,6 @@
 /* Humble's screen: see ui.h.
  *
- *   HUMBLE   Demo tune: 14 notes, hummed 25 cents sharp           [Record] [Demo tune] [Recordings]
+ *   HUMBLE   Demo tune: 14 notes, hummed 25 cents sharp    [Record] [Save] [Demo tune] [Recordings]
  *   +------------------------------------------------------------------------------------------+
  *   | the piano roll: the humming's pitch (a faint line) and the notes found (bars), beats and  |
  *   | bars behind; a tap plays the note under the finger                                        |
@@ -12,7 +12,8 @@
  *
  * Record: a bar's count-in on the click at the tempo shown, then the take (the click goes on through it
  * unless Click is off) until Stop. Beat 1 is the bar after the count-in. The take is kept on the card
- * as "Take NNN.wav" in the humble folder.
+ * as "Take NNN.wav" in the humble folder. Save writes the notes shown (with any fixes) beside it as a MIDI
+ * file of the same name ("Take NNN.mid"; the demo's: "Demo tune.mid"), replacing one saved before.
  *
  * Fixing the notes: tap a note to choose it (it sounds, and is outlined), then the row under the roll
  * changes it; Add, then a tap on the roll, puts in a missed one. Tempo, Grid and Key find the notes
@@ -89,6 +90,7 @@ static int s_n;
 static hum_result_t s_res;
 static hum_settings_t s_set;
 static char s_title[64];
+static char s_take[64];                 /* the take's name, for its files ("Take 003", "Demo tune"); "" not yet saved */
 static int s_lo = 55, s_hi = 72;        /* the roll's notes, bottom and top */
 static double s_len_s = 10;             /* and its length in seconds */
 static int s_bpm_v = 100, s_grid_v = 2, s_key_v = 0;   /* tempo; grid off, 1/8, 1/16; key off, auto */
@@ -96,9 +98,12 @@ static double s_beat1 = -1;             /* -1: the first note (a recording); the
 
 /* ---- reading a recording and working out its pitch, away from the screen ---- */
 
+enum { JOB_READ, JOB_WAV, JOB_MIDI };
 typedef struct {
-    bool save;                          /* save the take (hum) as a WAV, not read one */
-    char path[160];                     /* "" for the demo tune */
+    int kind;                           /* read a recording (or make the demo); save the take; save its MIDI file */
+    bool save;                          /* (JOB_WAV) */
+    char path[160];                     /* "" for the demo tune; the MIDI file's, for JOB_MIDI */
+    uint8_t *bytes; size_t nbytes;      /* (JOB_MIDI: the file, made by the screen; the job frees it) */
     float *hum; int hum_len;
     hum_frame_t *fr; int nf, cap;
     char err[64];
@@ -116,6 +121,21 @@ static void job_run(void *arg)
 {
     job_t *j = arg;
     j->err[0] = 0;
+    if (j->kind == JOB_MIDI) {                          /* the notes, as a MIDI file */
+        char msg[48];
+        if (!sd_mount(msg, sizeof(msg))) snprintf(j->err, sizeof(j->err), "%s", msg);
+        else {
+            FILE *f = fopen(j->path, "wb");
+            bool ok = f && fwrite(j->bytes, 1, j->nbytes, f) == j->nbytes;
+            if (f && fclose(f) != 0) ok = false;
+            if (!ok) snprintf(j->err, sizeof(j->err), "couldn't write it");
+            sd_unmount();
+        }
+        free(j->bytes);
+        j->bytes = NULL;
+        s_job_state = 2;
+        return;
+    }
     if (j->save) {                                      /* the next free "Take NNN.wav" */
         char msg[48];
         if (!sd_mount(msg, sizeof(msg))) { snprintf(j->err, sizeof(j->err), "%s", msg); s_job_state = 2; return; }
@@ -193,6 +213,7 @@ static void job_go(void);
 static void job_start(const char *path)
 {
     if (s_job_state == 1) return;
+    s_job.kind = JOB_READ;
     s_job.save = false;
     snprintf(s_job.path, sizeof(s_job.path), "%s", path ? path : "");
     job_go();
@@ -200,6 +221,7 @@ static void job_start(const char *path)
 static void job_save(void)                              /* the take now shown, to the card */
 {
     if (s_job_state == 1 || !s_hum) return;
+    s_job.kind = JOB_WAV;
     s_job.save = true;
     s_job.hum = s_hum;                                  /* (only read; the screen keeps it) */
     s_job.hum_len = s_hum_len;
@@ -208,7 +230,7 @@ static void job_save(void)                              /* the take now shown, t
 static void job_go(void)
 {
     s_job_state = 1;
-    if (!s_job.save) lv_label_set_text(s_status, s_job.path[0] ? "Reading the recording ..." : "Making the demo tune ...");
+    if (s_job.kind == JOB_READ) lv_label_set_text(s_status, s_job.path[0] ? "Reading the recording ..." : "Making the demo tune ...");
 #ifdef ESP_PLATFORM
     /* (on core 0 with the screen, below it: the sound on core 1 is never held up; it pauses a tick
      * every quarter second of humming, so the idle task's watchdog is fed) */
@@ -649,6 +671,7 @@ static void rec_stop(void)
     s_hum = h; s_hum_len = hl;
     s_fr = f; s_nf = nf;
     snprintf(s_title, sizeof(s_title), "The take");
+    s_take[0] = 0;                                      /* (named when its WAV is saved) */
     find_notes();
     job_save();
 }
@@ -706,17 +729,53 @@ static void rec_tick(void)
     }
 }
 
+/* ---- Save: the notes shown, as a MIDI file beside the take ---- */
+
+static void save_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_rec_state) return;
+    if (!s_fr || s_n == 0) { lv_label_set_text(s_status, "No notes to save"); return; }
+    if (s_job_state == 1 || !s_take[0]) { lv_label_set_text(s_status, "Busy saving or reading: Save again in a moment"); return; }
+    hum_settings_t ms = s_set;                          /* where the notes play: as shown on the roll */
+    ms.beat1_s = s_res.beat1_s;
+    const size_t need = hum_midi_bytes(NULL, 0, s_notes, s_n, &ms);
+    uint8_t *b = malloc(need);
+    if (!b) { lv_label_set_text(s_status, "Not enough memory to save"); return; }
+    hum_midi_bytes(b, need, s_notes, s_n, &ms);
+    s_job.kind = JOB_MIDI;
+    s_job.save = false;
+    s_job.bytes = b;
+    s_job.nbytes = need;
+    snprintf(s_job.path, sizeof(s_job.path), "%s/%s.mid", SD_DIR, s_take);
+    lv_label_set_text(s_status, "Saving ...");
+    job_go();
+}
+
 /* ---- every 30 ms: a finished reading taken in, and the play head ---- */
 
 static void tick_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_job_state == 2 && s_job.save) {
+    if (s_job_state == 2 && s_job.kind == JOB_MIDI) {
         s_job_state = 0;
         char b[160];
         const char *nm = strrchr(s_job.path, '/');
-        if (s_job.err[0]) snprintf(b, sizeof(b), "%s: notes found, but not saved (%s)", s_title, s_job.err);
-        else snprintf(b, sizeof(b), "%s  (saved as %s)", lv_label_get_text(s_status), nm ? nm + 1 : s_job.path);
+        if (s_job.err[0]) snprintf(b, sizeof(b), "The MIDI file wasn't saved: %s", s_job.err);
+        else snprintf(b, sizeof(b), "Saved %s: %d note%s", nm ? nm + 1 : s_job.path, s_n, s_n == 1 ? "" : "s");
+        lv_label_set_text(s_status, b);
+    } else if (s_job_state == 2 && s_job.kind == JOB_WAV) {
+        s_job_state = 0;
+        char b[160];
+        const char *nm = strrchr(s_job.path, '/');
+        nm = nm ? nm + 1 : s_job.path;
+        if (s_job.err[0]) {
+            snprintf(b, sizeof(b), "%s: notes found, but not saved (%s)", s_title, s_job.err);
+            snprintf(s_take, sizeof(s_take), "Unsaved take");   /* (Save will still try: a card may go in) */
+        } else {
+            snprintf(b, sizeof(b), "%s  (saved as %s)", lv_label_get_text(s_status), nm);
+            snprintf(s_take, sizeof(s_take), "%.*s", (int)(strlen(nm) > 4 ? strlen(nm) - 4 : strlen(nm)), nm);   /* (its name, for Save) */
+        }
         lv_label_set_text(s_status, b);
     } else if (s_job_state == 2) {
         s_job_state = 0;
@@ -733,6 +792,10 @@ static void tick_cb(lv_timer_t *t)
             s_fr = s_job.fr; s_nf = s_job.nf;
             s_beat1 = s_job.path[0] ? -1 : DEMO_BEAT1;
             if (!s_job.path[0]) { snprintf(s_title, sizeof(s_title), "Demo tune"); s_bpm_v = DEMO_BPM; show_settings(); }
+            {                                           /* the take's name, for Save: the file's, without .wav */
+                const size_t l = strlen(s_title);
+                snprintf(s_take, sizeof(s_take), "%.*s", (int)(s_job.path[0] && l > 4 ? l - 4 : l), s_title);
+            }
             find_notes();
         }
     }
@@ -759,12 +822,12 @@ void ui_start(void)
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     kit_text(scr, 16, 16, &lv_font_montserrat_28, C_ACCENT, "HUMBLE");
     s_status = kit_text(scr, 170, 24, &lv_font_montserrat_16, C_TEXT, "");
-    lv_obj_set_width(s_status, 1024 - 170 - 470);
+    lv_obj_set_width(s_status, 1024 - 170 - 4 * 120 - 3 * 8 - 16 - 10);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
-    s_rec = kit_button(scr, 1024 - 16 - 3 * 146 - 16, 12, 146, 50, LV_SYMBOL_PLAY " Record", rec_cb, NULL);
-    lv_label_set_text(lv_obj_get_child(s_rec, 0), "Record");
-    kit_button(scr, 1024 - 16 - 2 * 146 - 8, 12, 146, 50, "Demo tune", demo_cb, NULL);
-    kit_button(scr, 1024 - 16 - 146, 12, 146, 50, "Recordings", open_cb, NULL);
+    s_rec = kit_button(scr, 1024 - 16 - 4 * 120 - 3 * 8, 12, 120, 50, "Record", rec_cb, NULL);
+    kit_button(scr, 1024 - 16 - 3 * 120 - 2 * 8, 12, 120, 50, LV_SYMBOL_SAVE "  Save", save_cb, NULL);
+    kit_button(scr, 1024 - 16 - 2 * 120 - 8, 12, 120, 50, "Demo tune", demo_cb, NULL);
+    kit_button(scr, 1024 - 16 - 120, 12, 120, 50, "Recordings", open_cb, NULL);
 
     s_roll = lv_canvas_create(scr);
     lv_obj_set_pos(s_roll, ROLL_X, ROLL_Y);
