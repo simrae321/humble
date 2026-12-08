@@ -64,6 +64,16 @@ int main(int argc, char **argv)
     char err[64];
     float *x = wav_read(in, &n, &rate, err, sizeof(err));
     if (!x) { fprintf(stderr, "%s: %s\n", in, err); return 1; }
+    char note[96];                                      /* a take from the device: its tempo, beat 1, grid and key */
+    int nb, ng, nk;
+    double n1;
+    if (s.bpm == 0 && wav_read_note(in, note, sizeof(note)) && sscanf(note, "bpm=%d beat1=%lf grid=%d key=%d", &nb, &n1, &ng, &nk) == 4) {
+        s.bpm = (float)nb;
+        if (s.beat1_s < 0) s.beat1_s = n1;
+        s.grid = ng == 0 ? 0 : ng == 1 ? 2 : 4;
+        if (nk && s.key == -1) s.key = -2;
+        printf("(recorded at %d BPM, beat 1 at %.3f s: as on the device; -bpm to choose otherwise)\n", nb, n1);
+    }
     float *y = wav_resample(x, n, rate, HUM_RATE, &m);
     free(x);
     hum_analyser_t *a = malloc(sizeof(*a));

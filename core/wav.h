@@ -14,3 +14,8 @@ float *wav_resample(const float *x, int n, int rate, int to_rate, int *out_n);
 
 /* A 16-bit mono WAV (the device's recordings). */
 bool wav_write(const char *path, const float *x, int n, int rate);
+/* ... with a note of Humble's own in it (a "hmbl" chunk before the sound, which other programs pass
+ * over): the take's settings, "bpm=120 beat1=2.415 grid=2 key=0". */
+bool wav_write_note(const char *path, const float *x, int n, int rate, const char *note);
+/* That note, if the file has one: true and the text in note. */
+bool wav_read_note(const char *path, char *note, int cap);

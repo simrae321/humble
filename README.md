@@ -44,6 +44,9 @@ on the header, if one is fitted, as on Sienna 16).
   through the take unless **Click** is off; headphones keep it out of the microphone). Beat 1 is the bar
   after the count-in. The humming shows on the roll as it comes; at Stop the notes are found, and the
   take is saved to the card as `Take NNN.wav` (16 kHz) in the `humble` folder. Up to 2 minutes.
+  The WAV keeps the take's tempo, beat 1, grid and key (in a small chunk of its own, which other
+  programs pass over), so opening it again from Recordings lines it up as it was recorded; the PC tool
+  uses them too. Other WAVs take beat 1 from their first note.
 - The bottom line shows the microphone (its name, rate and bits) and a level meter. Every format the
   microphone offers is printed to the log when it's plugged in.
 
