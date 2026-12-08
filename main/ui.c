@@ -1,12 +1,17 @@
 /* Humble's screen: see ui.h.
  *
- *   HUMBLE   Demo tune: 14 notes, hummed 25 cents sharp                         [Demo tune] [Open]
+ *   HUMBLE   Demo tune: 14 notes, hummed 25 cents sharp           [Record] [Demo tune] [Recordings]
  *   +------------------------------------------------------------------------------------------+
  *   | the piano roll: the humming's pitch (a faint line) and the notes found (bars), beats and  |
  *   | bars behind; a tap plays the note under the finger                                        |
  *   +------------------------------------------------------------------------------------------+
  *   [Play notes] [Play humming] [Play both] [Stop]            [<] TINE PIANO [>]    Volume ----
- *   Tempo [-] 100 BPM [+]    Grid [Off] [1/8] [1/16]    Key [Off] [Auto]
+ *   Tempo [-] 100 BPM [+]    Grid [Off] [1/8] [1/16]    Key [Off] [Auto]    [Click]    Volume ----
+ *   Microphone: MPM-1000U, 48 kHz 16-bit  ====
+ *
+ * Record: a bar's count-in on the click at the tempo shown, then the take (the click goes on through it
+ * unless Click is off) until Stop. Beat 1 is the bar after the count-in. The take is kept on the card
+ * as "Take NNN.wav" in the humble folder.
  *
  * A recording is read and its pitch worked out away from the screen's task (a long one takes a few
  * seconds); the notes are found again whenever a setting changes (that's quick). */
@@ -19,6 +24,8 @@
 #include "hum.h"
 #include "wav.h"
 #include "demo.h"
+#include "mic.h"
+#include "mic_core.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +57,11 @@ static const char *TAG = "ui";
 #define ROLL_H 300
 
 static lv_obj_t *s_status, *s_roll, *s_head, *s_sound, *s_bpm, *s_grid[3], *s_key[2], *s_play[3], *s_list;
+static lv_obj_t *s_rec, *s_click, *s_mic, *s_meter;
+static int s_rec_state;                 /* 0 not recording, 1 the count-in, 2 recording */
+static bool s_click_on = true;          /* the click through the take (the count-in always clicks) */
+#define COUNT_IN 4
+#define REC_LAG 0.015                   /* seconds: the click's way out and the humming's way in, roughly */
 static lv_obj_t *s_names[48];
 static uint16_t *s_px;                  /* the roll's pixels */
 
@@ -71,6 +83,7 @@ static double s_beat1 = -1;             /* -1: the first note (a recording); the
 /* ---- reading a recording and working out its pitch, away from the screen ---- */
 
 typedef struct {
+    bool save;                          /* save the take (hum) as a WAV, not read one */
     char path[160];                     /* "" for the demo tune */
     float *hum; int hum_len;
     hum_frame_t *fr; int nf, cap;
@@ -89,6 +102,20 @@ static void job_run(void *arg)
 {
     job_t *j = arg;
     j->err[0] = 0;
+    if (j->save) {                                      /* the next free "Take NNN.wav" */
+        char msg[48];
+        if (!sd_mount(msg, sizeof(msg))) { snprintf(j->err, sizeof(j->err), "%s", msg); s_job_state = 2; return; }
+        FILE *f = NULL;
+        for (int k = 1; k < 1000; k++) {
+            snprintf(j->path, sizeof(j->path), "%s/Take %03d.wav", SD_DIR, k);
+            if ((f = fopen(j->path, "rb")) == NULL) break;
+            fclose(f);
+        }
+        if (!wav_write(j->path, j->hum, j->hum_len, HUM_RATE)) snprintf(j->err, sizeof(j->err), "couldn't write it");
+        sd_unmount();
+        s_job_state = 2;
+        return;
+    }
     j->hum = NULL;
     const long t0 = NOW_MS();
     long t_read = 0;
@@ -148,12 +175,26 @@ static void worker(void *arg)                   /* (made once and kept: a PSRAM-
 }
 #endif
 
+static void job_go(void);
 static void job_start(const char *path)
 {
     if (s_job_state == 1) return;
+    s_job.save = false;
     snprintf(s_job.path, sizeof(s_job.path), "%s", path ? path : "");
+    job_go();
+}
+static void job_save(void)                              /* the take now shown, to the card */
+{
+    if (s_job_state == 1 || !s_hum) return;
+    s_job.save = true;
+    s_job.hum = s_hum;                                  /* (only read; the screen keeps it) */
+    s_job.hum_len = s_hum_len;
+    job_go();
+}
+static void job_go(void)
+{
     s_job_state = 1;
-    lv_label_set_text(s_status, path ? "Reading the recording ..." : "Making the demo tune ...");
+    if (!s_job.save) lv_label_set_text(s_status, s_job.path[0] ? "Reading the recording ..." : "Making the demo tune ...");
 #ifdef ESP_PLATFORM
     /* (on core 0 with the screen, below it: the sound on core 1 is never held up; it pauses a tick
      * every quarter second of humming, so the idle task's watchdog is fed) */
@@ -219,12 +260,22 @@ static void draw_roll(void)
     /* the range: the notes and the humming, a little room around them, at least an octave and a half */
     int lo = 127, hi = 0;
     for (int i = 0; i < s_n; i++) { if (s_notes[i].note < lo) lo = s_notes[i].note; if (s_notes[i].note > hi) hi = s_notes[i].note; }
+    if (lo > hi && s_nf > 0) {                          /* no notes (yet): from the humming */
+        for (int i = 0; i < s_nf; i++) {
+            const hum_frame_t *f = &s_fr[i];
+            if (f->pitch <= 0 || f->level < s_res.gate_db || f->clarity < 0.6f) continue;
+            const int k = (int)(f->pitch + 0.5f);
+            if (k < lo) lo = k;
+            if (k > hi) hi = k;
+        }
+    }
     if (lo > hi) { lo = 55; hi = 72; }
     lo -= 2; hi += 2;
     while (hi - lo + 1 < 18) { lo--; if (hi - lo + 1 < 18) hi++; }
     if (hi - lo + 1 > 48) hi = lo + 47;
     s_lo = lo; s_hi = hi;
     s_len_s = s_hum_len > 0 ? (double)s_hum_len / HUM_RATE : 10;
+    if (s_rec_state) s_len_s = s_len_s + 2 < 10 ? 10 : s_len_s + 2;   /* (recording: room ahead) */
     if (s_len_s < 2) s_len_s = 2;
     const float rh = row_h();
     for (int k = lo; k <= hi; k++) {                    /* the rows: darker for the black keys */
@@ -291,7 +342,7 @@ static void roll_cb(lv_event_t *e)
 static player_note_t *s_pn;
 static void play(int what)
 {
-    if (!s_hum) return;
+    if (!s_hum || s_rec_state) return;
     player_stop();
     for (int i = 0; i < 50 && !player_idle(); i++) lv_delay_ms(2);   /* (the last one let go: a few ms) */
     for (int i = 0; i < s_n; i++) {
@@ -341,6 +392,7 @@ static void show_settings(void)
     lv_label_set_text(s_bpm, b);
     for (int i = 0; i < 3; i++) lit(s_grid[i], i == s_grid_v);
     for (int i = 0; i < 2; i++) lit(s_key[i], i == s_key_v);
+    lit(s_click, s_click_on);
 }
 static void sound_cb(lv_event_t *e)
 {
@@ -367,7 +419,7 @@ static void volume_cb(lv_event_t *e)
 
 /* ---- the recordings on the card (humble/ on it) ---- */
 
-static void demo_cb(lv_event_t *e) { (void)e; job_start(NULL); }
+static void demo_cb(lv_event_t *e) { (void)e; if (!s_rec_state) job_start(NULL); }
 static void list_close(void) { if (s_list) { lv_obj_delete(s_list); s_list = NULL; } }
 static void list_close_cb(lv_event_t *e) { (void)e; list_close(); }
 static char s_files[16][96];
@@ -383,6 +435,7 @@ static void file_cb(lv_event_t *e)
 static void open_cb(lv_event_t *e)
 {
     (void)e;
+    if (s_rec_state) return;
     list_close();
     s_list = kit_box(lv_layer_top(), 0, 0, 1024, 600, C_BG);
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_CLICKABLE);
@@ -422,12 +475,108 @@ static void open_cb(lv_event_t *e)
     }
 }
 
+/* ---- recording ---- */
+
+static void click_cb(lv_event_t *e) { (void)e; s_click_on = !s_click_on; keep("click", s_click_on); show_settings(); }
+
+static void let_go_of_take(void)                        /* (the one shown: nothing may be playing it) */
+{
+    player_stop();
+    for (int i = 0; i < 50 && !player_idle(); i++) lv_delay_ms(2);
+    free(s_hum); s_hum = NULL; s_hum_len = 0;
+    free(s_fr); s_fr = NULL; s_nf = 0;
+    s_n = 0;
+}
+
+static void rec_stop(void)
+{
+    if (!s_rec_state) return;
+    player_metronome_stop();
+    float *h; int hl, nf; hum_frame_t *f;
+    s_fr = NULL; s_nf = 0;                              /* (the live frames were the take's own) */
+    mic_core_stop(&h, &hl, &f, &nf);
+    s_rec_state = 0;
+    lv_label_set_text(lv_obj_get_child(s_rec, 0), "Record");
+    lit(s_rec, false);
+    if (!h || hl < HUM_RATE / 2) {
+        free(h); free(f);
+        lv_label_set_text(s_status, "Nothing recorded");
+        draw_roll();
+        return;
+    }
+    s_hum = h; s_hum_len = hl;
+    s_fr = f; s_nf = nf;
+    snprintf(s_title, sizeof(s_title), "The take");
+    find_notes();
+    job_save();
+}
+
+static void rec_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_rec_state) { rec_stop(); return; }
+    mic_info_t mi;
+    mic_info(&mi);
+    if (!mi.connected) { lv_label_set_text(s_status, "No microphone: plug the USB microphone into the USB-A port"); return; }
+    if (s_job_state == 1) return;
+    let_go_of_take();
+    if (!mic_core_record()) { lv_label_set_text(s_status, "Not enough memory to record"); return; }
+    s_rec_state = 1;
+    s_beat1 = COUNT_IN * 60.0 / s_bpm_v + REC_LAG;      /* beat 1: the bar after the count-in */
+    settings_from_screen();
+    s_res = (hum_result_t){ 0, -1, false, -45, s_beat1 };   /* (the live view: no notes yet) */
+    player_metronome((float)s_bpm_v, s_click_on ? -1 : COUNT_IN);
+    lv_label_set_text(lv_obj_get_child(s_rec, 0), LV_SYMBOL_STOP "  Stop");
+    lit(s_rec, true);
+    lv_obj_set_style_bg_color(s_rec, lv_color_hex(0xE0504A), 0);
+}
+
+static void rec_tick(void)
+{
+    static uint32_t drawn;
+    mic_info_t mi;
+    mic_info(&mi);
+    char b[96];
+    if (mi.connected) snprintf(b, sizeof(b), "Microphone: %s, %d kHz %d-bit", mi.name[0] ? mi.name : "USB", mi.rate / 1000, mi.bits);
+    else snprintf(b, sizeof(b), "No microphone (USB-A port)");
+    if (strcmp(b, lv_label_get_text(s_mic))) lv_label_set_text(s_mic, b);
+    const float lv = mi.connected ? mic_core_level() : -60;
+    lv_bar_set_value(s_meter, (int)(lv < -60 ? -60 : lv > 0 ? 0 : lv), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_meter, lv_color_hex(lv > -3 ? 0xE0504A : C_OK), LV_PART_INDICATOR);
+    if (!s_rec_state) return;
+    if (!mi.connected || mic_core_full()) {             /* unplugged, or the longest take: stop there */
+        rec_stop();
+        return;
+    }
+    const double secs = mic_core_seconds();
+    const int beat = player_beat();
+    if (s_rec_state == 1 && secs >= s_beat1) s_rec_state = 2;
+    if (s_rec_state == 1) snprintf(b, sizeof(b), "Count-in ... %d", beat < 1 ? 1 : beat > COUNT_IN ? COUNT_IN : beat);
+    else snprintf(b, sizeof(b), "Recording %d:%02d  -  hum now; Stop when done", (int)(secs - s_beat1) / 60, (int)(secs - s_beat1) % 60);
+    if (strcmp(b, lv_label_get_text(s_status))) lv_label_set_text(s_status, b);
+    if (lv_tick_elaps(drawn) >= 200) {                  /* the humming so far, five times a second */
+        drawn = lv_tick_get();
+        s_fr = (hum_frame_t *)mic_core_frames(&s_nf);
+        s_hum_len = (int)(secs * HUM_RATE);
+        draw_roll();
+        lv_obj_set_x(s_head, ROLL_X + t_x(secs));
+        lv_obj_remove_flag(s_head, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 /* ---- every 30 ms: a finished reading taken in, and the play head ---- */
 
 static void tick_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_job_state == 2) {
+    if (s_job_state == 2 && s_job.save) {
+        s_job_state = 0;
+        char b[160];
+        const char *nm = strrchr(s_job.path, '/');
+        if (s_job.err[0]) snprintf(b, sizeof(b), "%s: notes found, but not saved (%s)", s_title, s_job.err);
+        else snprintf(b, sizeof(b), "%s  (saved as %s)", lv_label_get_text(s_status), nm ? nm + 1 : s_job.path);
+        lv_label_set_text(s_status, b);
+    } else if (s_job_state == 2) {
         s_job_state = 0;
         if (!s_job.hum) {
             char b[120];
@@ -445,6 +594,8 @@ static void tick_cb(lv_timer_t *t)
             find_notes();
         }
     }
+    rec_tick();
+    if (s_rec_state) return;
     const double pos = player_pos();
     if (pos >= 0 && s_len_s > 0) {
         lv_obj_set_x(s_head, ROLL_X + t_x(pos));
@@ -464,11 +615,13 @@ void ui_start(void)
     lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     kit_text(scr, 16, 16, &lv_font_montserrat_28, C_ACCENT, "HUMBLE");
-    s_status = kit_text(scr, 180, 24, &lv_font_montserrat_16, C_TEXT, "");
-    lv_obj_set_width(s_status, 1024 - 180 - 330);
+    s_status = kit_text(scr, 170, 24, &lv_font_montserrat_16, C_TEXT, "");
+    lv_obj_set_width(s_status, 1024 - 170 - 470);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
-    kit_button(scr, 1024 - 16 - 300 - 8, 12, 150, 50, "Demo tune", demo_cb, NULL);
-    kit_button(scr, 1024 - 16 - 150, 12, 150, 50, "Recordings", open_cb, NULL);
+    s_rec = kit_button(scr, 1024 - 16 - 3 * 146 - 16, 12, 146, 50, LV_SYMBOL_PLAY " Record", rec_cb, NULL);
+    lv_label_set_text(lv_obj_get_child(s_rec, 0), "Record");
+    kit_button(scr, 1024 - 16 - 2 * 146 - 8, 12, 146, 50, "Demo tune", demo_cb, NULL);
+    kit_button(scr, 1024 - 16 - 146, 12, 146, 50, "Recordings", open_cb, NULL);
 
     s_roll = lv_canvas_create(scr);
     lv_obj_set_pos(s_roll, ROLL_X, ROLL_Y);
@@ -507,17 +660,21 @@ void ui_start(void)
     kit_button(scr, 264, y2, 56, 56, "+", bpm_cb, (void *)(intptr_t)1);
     kit_text(scr, 346, y2 + 16, &lv_font_montserrat_16, C_DIM, "Grid");
     static const char *const gn[3] = { "Off", "1/8", "1/16" };
-    for (int i = 0; i < 3; i++) s_grid[i] = kit_button(scr, 394 + i * 76, y2, 70, 56, gn[i], grid_cb, (void *)(intptr_t)i);
-    kit_text(scr, 636, y2 + 16, &lv_font_montserrat_16, C_DIM, "Key");
-    s_key[0] = kit_button(scr, 676, y2, 70, 56, "Off", key_cb, (void *)(intptr_t)0);
-    s_key[1] = kit_button(scr, 752, y2, 70, 56, "Auto", key_cb, (void *)(intptr_t)1);
+    for (int i = 0; i < 3; i++) s_grid[i] = kit_button(scr, 394 + i * 66, y2, 62, 56, gn[i], grid_cb, (void *)(intptr_t)i);
+    kit_text(scr, 600, y2 + 16, &lv_font_montserrat_16, C_DIM, "Key");
+    s_key[0] = kit_button(scr, 636, y2, 62, 56, "Off", key_cb, (void *)(intptr_t)0);
+    s_key[1] = kit_button(scr, 702, y2, 62, 56, "Auto", key_cb, (void *)(intptr_t)1);
+    s_click = kit_button(scr, 774, y2, 62, 56, "Click", click_cb, NULL);
     kit_text(scr, 846, y2 - 4, &lv_font_montserrat_12, C_DIM, "Volume");
     player_set_sound(kept("sound", 0));
     player_volume(kept("volume", 70));
+    s_click_on = kept("click", 1) != 0;
     lv_obj_t *vs = kit_slider(scr, 846, y2 + 24, 160, 0, 100, player_get_volume(), volume_cb);
     lv_obj_add_event_cb(vs, volume_cb, LV_EVENT_RELEASED, NULL);
-    kit_text(scr, 16, 600 - 22, &lv_font_montserrat_12, C_DIM,
-             "Tap the roll to hear a note. Recordings: WAV files in the humble folder on the card. The faint line is the humming; the bars, the notes found.");
+    s_mic = kit_text(scr, 16, 600 - 22, &lv_font_montserrat_12, C_DIM, "");
+    s_meter = kit_bar(scr, 330, 600 - 19, 120, 8, -60, 0, C_OK);
+    kit_text(scr, 470, 600 - 22, &lv_font_montserrat_12, C_DIM,
+             "Tap the roll to hear a note. The thin line is the humming; the bars, the notes found.");
     show_settings();
     lv_timer_create(tick_cb, 30, NULL);
     snprintf(s_title, sizeof(s_title), "Demo tune");

@@ -1,6 +1,7 @@
 /*
  * Humble: humming to notes, on the ESP32-P4 7" board (Waveshare ESP32-P4-WIFI6-Touch-LCD-7B).
  *
+ *   the USB microphone (mic.c, mic_core.c) /
  *   the demo tune / a WAV on the card ──> core/hum.c (pitch, notes, tuning, key, grid) ──> ui (piano roll)
  *                                                                                    └──> player ──> audio_out
  *
@@ -15,6 +16,7 @@
 #include "player.h"
 #include "audio_out.h"
 #include "ui.h"
+#include "mic.h"
 
 static const char *TAG = "humble";
 
@@ -44,5 +46,6 @@ void app_main(void)
         board_brightness(100);
     }
     if (!audio_out_start()) ESP_LOGE(TAG, "no sound output");
+    mic_start();                                        /* the USB port: a microphone, whenever one is plugged in */
     ram_note("all started");
 }

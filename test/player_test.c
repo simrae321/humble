@@ -81,6 +81,25 @@ int main(void)
         CHECK(pk[0] < 1e-6 && pk[1] > 0.3 && pk[1] <= 1.0);
         player_volume(70);
     }
+    /* the click: 4 beats at 120 BPM, every half second from the first block; then off by itself */
+    {
+        float L[64], R[64];
+        player_metronome(120, 4);
+        double on[8]; int non = 0, quiet = 0;
+        for (int i = 0; i < 3 * RATE; i += 64) {
+            player_render(L, R, 64);
+            for (int j = 0; j < 64; j++) {
+                if (fabsf(L[j]) > 0.02f) { if (quiet > RATE / 10 && non < 8) on[non++] = (i + j) / (double)RATE; quiet = 0; }
+                else quiet++;
+            }
+            if (i == 0) quiet = RATE;                   /* (the first click counts from the start) */
+        }
+        printf("clicks at");
+        for (int i = 0; i < non; i++) printf(" %.3f", on[i]);
+        printf(" s; beat now %d\n", player_beat());
+        CHECK(non == 4 && player_beat() == -1);
+        for (int i = 0; i < non && non == 4; i++) CHECK(fabs(on[i] - 0.5 * i) < 0.002);
+    }
     /* the humming and the notes together, then stopped part way */
     CHECK(player_play(pn, k, x, n, PLAY_NOTES | PLAY_HUMMING, 2.0));
     float L[64], R[64];
