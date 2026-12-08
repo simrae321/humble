@@ -55,6 +55,18 @@ static bool rate_ok(const uac_host_dev_alt_param_t *p, uint32_t want)
     return false;
 }
 
+/* the rate to ask for: 48 kHz, else 44.1, 32 or 16; else the highest it has up to 48 kHz */
+static uint32_t best_rate(const uac_host_dev_alt_param_t *p)
+{
+    static const uint32_t pref[] = { 48000, 44100, 32000, 16000 };
+    for (int i = 0; i < 4; i++) if (rate_ok(p, pref[i])) return pref[i];
+    if (p->sample_freq_type == 0) return p->sample_freq_upper < 48000 ? p->sample_freq_upper : 48000;
+    uint32_t r = 0;
+    for (int i = 0; i < p->sample_freq_type && i < UAC_FREQ_NUM_MAX; i++)
+        if (p->sample_freq[i] <= 48000 && p->sample_freq[i] > r) r = p->sample_freq[i];
+    return r ? r : p->sample_freq[0];
+}
+
 static void open_mic(uint8_t addr, uint8_t iface)
 {
     if (s_mic) { ESP_LOGW(TAG, "a second microphone: left alone"); return; }
@@ -80,14 +92,21 @@ static void open_mic(uint8_t addr, uint8_t iface)
         if (uac_host_get_device_alt_param(h, alt, &p) != ESP_OK) continue;
         if (p.sample_freq_type == 0) ESP_LOGI(TAG, "  %d: PCM %d-bit in %d bytes, %d channel(s), %" PRIu32 "-%" PRIu32 " Hz", alt,
                                              p.bit_resolution, p.subframe_size, p.channels, p.sample_freq_lower, p.sample_freq_upper);
-        else ESP_LOGI(TAG, "  %d: PCM %d-bit in %d bytes, %d channel(s), %" PRIu32 " Hz%s", alt, p.bit_resolution, p.subframe_size,
-                      p.channels, p.sample_freq[0], p.sample_freq_type > 1 ? " (and more)" : "");
+        else {
+            char rates[96] = "";
+            for (int i = 0; i < p.sample_freq_type && i < UAC_FREQ_NUM_MAX; i++) {
+                const size_t l = strlen(rates);
+                snprintf(rates + l, sizeof(rates) - l, "%s%" PRIu32, i ? ", " : "", p.sample_freq[i]);
+            }
+            ESP_LOGI(TAG, "  %d: PCM %d-bit in %d bytes, %d channel(s), %s Hz", alt, p.bit_resolution, p.subframe_size, p.channels, rates);
+        }
         if (p.format != 1 || p.channels < 1 || p.channels > 2 || (p.bit_resolution != 16 && p.bit_resolution != 24)) continue;
-        const int score = (rate_ok(&p, 48000) ? 4 : 0) + (p.bit_resolution == 16 ? 2 : 0) + (p.channels == 1 ? 1 : 0);
+        const uint32_t br = best_rate(&p);
+        const int score = (br >= 44100 ? 8 : br >= 16000 ? 4 : 0) + (p.bit_resolution == 16 ? 2 : 0) + (p.channels == 1 ? 1 : 0);
         if (score > best_score) { best_score = score; best = alt; bp = p; }
     }
     if (best < 0) { ESP_LOGE(TAG, "no format it can use"); uac_host_device_close(h); return; }
-    const uint32_t rate = rate_ok(&bp, 48000) ? 48000 : bp.sample_freq_type ? bp.sample_freq[0] : bp.sample_freq_upper;
+    const uint32_t rate = best_rate(&bp);
     const uac_host_stream_config_t sc = { .channels = bp.channels, .bit_resolution = bp.bit_resolution, .sample_freq = rate, .flags = 0 };
     mic_core_format((int)rate, bp.bit_resolution, bp.subframe_size, bp.channels);
     if (uac_host_device_start(h, &sc) != ESP_OK) { ESP_LOGE(TAG, "the microphone wouldn't start"); uac_host_device_close(h); return; }
