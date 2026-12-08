@@ -24,6 +24,7 @@ on the header, if one is fitted, as on Sienna 16).
 - **Demo tune** (a made-up hummed tune, there at start-up) or **Recordings**: WAV files in the
   `humble` folder on the microSD card (FAT32), any rate, mono or stereo, up to 3 minutes.
 - **Play notes, Play humming, Play both** (to compare), **Stop**.
+- **Middle C:** hold it to hear middle C as a plain, steady tone, to find your pitch before humming.
 - **Sound:** Sienna 16's built-in FM sounds (Tine Piano, Round Bass, Glass Bell, Brass Sect,
   Drawbars, Soft Strings, Wood Mallet). **Volume.**
 - **Tempo, Grid** (off, 1/8, 1/16) and **Key** (off, or found from the notes): the notes are found

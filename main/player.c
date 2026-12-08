@@ -17,6 +17,11 @@ static volatile bool s_stop_req, s_hum_used;
 static volatile double s_pos = -1;
 static volatile int s_preview_note = -1, s_preview_off = -1;
 static volatile int s_volume = 70;
+static volatile int s_tone_note = 60;
+static volatile bool s_tone_on;
+static float s_tone_amp, s_tone_ph;                    /* (the audio task's) */
+
+void player_tone(int note, bool on) { if (on) s_tone_note = note; s_tone_on = on; }
 static float s_gain_now = -1;                          /* (the audio task's, gliding to the volume's) */
 
 static volatile float s_met_bpm;                       /* the click: asked for (0: none) ... */
@@ -202,6 +207,17 @@ void player_render(float *l, float *r, int n)
         }
     }
     if (s_beat >= 0 && s_met_left == 0 && s_click_at < 0) s_beat = -1;   /* (all its beats given) */
+    if (s_tone_on || s_tone_amp > 0) {                  /* the reference note: in and out over 15 ms, no clicks */
+        const float inc = 2 * (float)M_PI * 440.0f * exp2f((s_tone_note - 69) / 12.0f) / s_rate;
+        const float want = s_tone_on ? 0.3f : 0, step = 0.3f / (0.015f * s_rate);
+        for (int k = 0; k < n; k++) {
+            s_tone_amp += s_tone_amp < want ? step : s_tone_amp > want ? -step : 0;
+            if (s_tone_amp < 0) s_tone_amp = 0;
+            l[k] += s_tone_amp * sinf(s_tone_ph);
+            s_tone_ph += inc;
+            if (s_tone_ph > 2 * (float)M_PI) s_tone_ph -= 2 * (float)M_PI;
+        }
+    }
     const float want = volume_gain(s_volume);           /* the volume, over the block: no steps heard */
     if (s_gain_now < 0) s_gain_now = want;
     const float g0 = s_gain_now, dg = (want - g0) / (float)n;

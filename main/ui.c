@@ -355,6 +355,12 @@ static void play(int what)
     player_play(s_pn, s_n, s_hum, s_hum_len, what, from);
 }
 static void play_cb(lv_event_t *e) { play((int)(intptr_t)lv_event_get_user_data(e)); }
+static void middle_c_cb(lv_event_t *e)                  /* held: middle C to hum along to */
+{
+    const lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_PRESSED) player_tone(60, true);
+    else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) player_tone(60, false);
+}
 static void stop_cb(lv_event_t *e) { (void)e; player_stop(); }
 
 /* ---- the settings ---- */
@@ -640,16 +646,20 @@ void ui_start(void)
     lv_obj_remove_flag(s_head, LV_OBJ_FLAG_CLICKABLE);
 
     const int y1 = ROLL_Y + ROLL_H + 22;                /* playing; the sound; the volume */
-    s_play[0] = kit_button(scr, 16, y1, 160, 60, LV_SYMBOL_PLAY "  Notes", play_cb, (void *)(intptr_t)PLAY_NOTES);
-    s_play[1] = kit_button(scr, 184, y1, 160, 60, LV_SYMBOL_PLAY "  Humming", play_cb, (void *)(intptr_t)PLAY_HUMMING);
-    s_play[2] = kit_button(scr, 352, y1, 160, 60, LV_SYMBOL_PLAY "  Both", play_cb, (void *)(intptr_t)(PLAY_NOTES | PLAY_HUMMING));
-    kit_button(scr, 520, y1, 120, 60, LV_SYMBOL_STOP "  Stop", stop_cb, NULL);
-    kit_button(scr, 664, y1, 60, 60, LV_SYMBOL_LEFT, sound_cb, (void *)(intptr_t)-1);
-    lv_obj_t *sb = kit_box(scr, 728, y1, 216, 60, C_PANEL);
+    s_play[0] = kit_button(scr, 16, y1, 140, 60, LV_SYMBOL_PLAY "  Notes", play_cb, (void *)(intptr_t)PLAY_NOTES);
+    s_play[1] = kit_button(scr, 164, y1, 150, 60, LV_SYMBOL_PLAY "  Humming", play_cb, (void *)(intptr_t)PLAY_HUMMING);
+    s_play[2] = kit_button(scr, 322, y1, 120, 60, LV_SYMBOL_PLAY "  Both", play_cb, (void *)(intptr_t)(PLAY_NOTES | PLAY_HUMMING));
+    kit_button(scr, 450, y1, 110, 60, LV_SYMBOL_STOP "  Stop", stop_cb, NULL);
+    lv_obj_t *mc = kit_button(scr, 576, y1, 120, 60, "Middle C", NULL, NULL);   /* (held: the note sounds) */
+    lv_obj_add_event_cb(mc, middle_c_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(mc, middle_c_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(mc, middle_c_cb, LV_EVENT_PRESS_LOST, NULL);
+    kit_button(scr, 712, y1, 56, 60, LV_SYMBOL_LEFT, sound_cb, (void *)(intptr_t)-1);
+    lv_obj_t *sb = kit_box(scr, 772, y1, 176, 60, C_PANEL);
     lv_obj_set_style_radius(sb, 8, 0);
-    kit_centred(sb, 6, 216, &lv_font_montserrat_12, C_DIM, "Sound");
-    s_sound = kit_centred(sb, 26, 216, &lv_font_montserrat_22, C_TEXT, "");
-    kit_button(scr, 948, y1, 60, 60, LV_SYMBOL_RIGHT, sound_cb, (void *)(intptr_t)1);
+    kit_centred(sb, 6, 176, &lv_font_montserrat_12, C_DIM, "Sound");
+    s_sound = kit_centred(sb, 26, 176, &lv_font_montserrat_22, C_TEXT, "");
+    kit_button(scr, 952, y1, 56, 60, LV_SYMBOL_RIGHT, sound_cb, (void *)(intptr_t)1);
 
     const int y2 = y1 + 82;                             /* the settings */
     kit_text(scr, 16, y2 + 16, &lv_font_montserrat_16, C_DIM, "Tempo");
