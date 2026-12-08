@@ -1,0 +1,77 @@
+/* The built-in sound on the PC: the demo humming to notes, played; each note heard where it should be.
+ *   cc -O2 -Wall -I../core -I../main player_test.c ../main/player.c ../main/fm.c ../main/patches.c \
+ *      ../core/hum.c ../core/demo.c ../core/wav.c -lm -o player_test && ./player_test */
+#include "player.h"
+#include "hum.h"
+#include "demo.h"
+#include "wav.h"
+#include "fm.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define RATE 48000
+static hum_frame_t F[20000];
+static int nf;
+static void got(const hum_frame_t *f, void *c) { (void)c; F[nf++] = *f; }
+
+int main(void)
+{
+    player_init(RATE);
+    CHECK(player_sound_count() == 7);
+    char nm[16];
+    for (int i = 0; i < player_sound_count(); i++) { player_sound_name(i, nm, sizeof(nm)); printf("%s%s", i ? ", " : "sounds: ", nm); }
+    printf("\n");
+    int n;
+    float *x = demo_humming(&n);
+    hum_analyser_t a;
+    hum_analyser_init(&a);
+    hum_feed(&a, x, n, got, NULL);
+    hum_settings_t s;
+    hum_default_settings(&s);
+    s.bpm = DEMO_BPM; s.beat1_s = DEMO_BEAT1;
+    hum_note_t nt[64];
+    hum_result_t r;
+    const int k = hum_notes(F, nf, &s, nt, 64, &r);
+    player_note_t pn[64];
+    for (int i = 0; i < k; i++) { hum_note_place(&nt[i], &s, r.beat1_s, &pn[i].on, &pn[i].off); pn[i].note = nt[i].note; pn[i].vel = nt[i].vel; }
+    for (int snd = 0; snd < player_sound_count(); snd++) {
+        player_set_sound(snd);
+        CHECK(player_play(pn, k, x, n, PLAY_NOTES, 0));
+        const int len = (int)(11.0 * RATE);
+        float *out = calloc((size_t)len, sizeof(float)), L[64], R[64];
+        double first = -1, peak = 0;
+        int blocks = 0;
+        for (int i = 0; i + 64 <= len; i += 64) {
+            player_render(L, R, 64);
+            blocks++;
+            for (int j = 0; j < 64; j++) {
+                out[i + j] = L[j];
+                if (!isfinite(L[j])) peak = 99;
+                if (fabs(L[j]) > peak) peak = fabs(L[j]);
+                if (first < 0 && fabs(L[j]) > 0.01) first = (i + j) / (double)RATE;
+            }
+        }
+        player_sound_name(snd, nm, sizeof(nm));
+        printf("%-10s peak %.2f, first sound at %.3f s (beat 1: %.3f), stopped: %s\n", nm, peak, first, DEMO_BEAT1, player_pos() < 0 ? "yes" : "no");
+        CHECK(peak > 0.05 && peak < 1.0);
+        CHECK(first > DEMO_BEAT1 - 0.01 && first < DEMO_BEAT1 + 0.07);   /* (the strings: a slow start) */
+        CHECK(player_pos() < 0 && player_idle());
+        if (snd == 0) wav_write("/tmp/humble_notes.wav", out, len, RATE);
+        free(out);
+    }
+    /* the humming and the notes together, then stopped part way */
+    CHECK(player_play(pn, k, x, n, PLAY_NOTES | PLAY_HUMMING, 2.0));
+    float L[64], R[64];
+    for (int i = 0; i < RATE; i += 64) player_render(L, R, 64);
+    CHECK(fabs(player_pos() - 3.0) < 0.01 && !player_idle());
+    player_stop();
+    player_render(L, R, 64);
+    CHECK(player_pos() < 0 && player_idle());
+    printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+    free(x);
+    return fails != 0;
+}

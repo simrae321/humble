@@ -32,11 +32,12 @@ double hum_frame_time(int index)
 
 void hum_analyse(hum_analyser_t *a, const float *w, hum_frame_t *f)
 {
-    double e = 0, e10 = 0;                  /* the level over the middle 10 ms (a short break shows) */
-    for (int j = 0; j < HUM_BUF; j++) e += (double)w[j] * w[j];
-    for (int j = HUM_BUF / 2 - HUM_HOP / 2; j < HUM_BUF / 2 + HUM_HOP / 2; j++) e10 += (double)w[j] * w[j];
-    const double rms = sqrt(e / HUM_BUF), rms10 = sqrt(e10 / HUM_HOP);
-    f->level = rms10 > 1e-9 ? (float)(20 * log10(rms10)) : -180;
+    /* (single precision in the loops: the P4 does doubles in software) */
+    float e = 0, e10 = 0;                   /* the level over the middle 10 ms (a short break shows) */
+    for (int j = 0; j < HUM_BUF; j++) e += w[j] * w[j];
+    for (int j = HUM_BUF / 2 - HUM_HOP / 2; j < HUM_BUF / 2 + HUM_HOP / 2; j++) e10 += w[j] * w[j];
+    const float rms = sqrtf(e / HUM_BUF), rms10 = sqrtf(e10 / HUM_HOP);
+    f->level = rms10 > 1e-9f ? 20 * log10f(rms10) : -180;
     f->pitch = 0;
     f->clarity = 0;
     if (rms < 1e-6) return;
@@ -47,10 +48,10 @@ void hum_analyse(hum_analyser_t *a, const float *w, hum_frame_t *f)
         for (int j = 0; j < HUM_WIN; j++) { const float v = w[j] - w[j + tau]; s += v * v; }
         d[tau] = s;
     }
-    double run = 0;                     /* ... divided by its running mean (so lag 0 doesn't win) */
+    float run = 0;                      /* ... divided by its running mean (so lag 0 doesn't win) */
     for (int tau = 1; tau <= HUM_TAU_MAX; tau++) {
         run += d[tau];
-        d[tau] = run > 0 ? (float)(d[tau] * tau / run) : 1;
+        d[tau] = run > 0 ? d[tau] * tau / run : 1;
     }
     d[0] = 1;
     int best = -1;                      /* the first dip under the threshold, to the bottom of it */
@@ -69,7 +70,7 @@ void hum_analyse(hum_analyser_t *a, const float *w, hum_frame_t *f)
     const float den = y0 - 2 * y1 + y2;
     const float t = best + (den > 0 ? 0.5f * (y0 - y2) / den : 0);
     f->clarity = y1 < 0 ? 1 : y1 > 1 ? 0 : 1 - y1;
-    f->pitch = (float)(69 + 12 * log2((double)HUM_RATE / t / 440.0));
+    f->pitch = 69 + 12 * log2f((float)HUM_RATE / t / 440.0f);
 }
 
 void hum_feed(hum_analyser_t *a, const float *x, int n, void (*out)(const hum_frame_t *f, void *ctx), void *ctx)
@@ -318,22 +319,31 @@ static void put_var(out_t *o, unsigned long v)   /* a variable-length number */
     while (k--) put(o, t[k]);
 }
 
+void hum_note_place(const hum_note_t *n, const hum_settings_t *s, double beat1, double *on, double *off)
+{
+    *on = n->on;
+    *off = n->off;
+    if (s->bpm > 0 && s->grid > 0) {
+        const double g = 60.0 / s->bpm / s->grid, str = s->strength < 0 ? 0 : s->strength > 1 ? 1 : s->strength;
+        *on += str * (beat1 + n->q_on * g - *on);
+        *off += str * (beat1 + (n->q_on + n->q_len) * g - *off);
+    }
+    if (*off <= *on) *off = *on + 0.01;
+}
+
 size_t hum_midi_bytes(uint8_t *buf, size_t cap, const hum_note_t *notes, int n, const hum_settings_t *s)
 {
     const int TPQ = 480;
     const double bpm = s->bpm > 0 ? s->bpm : 120;
     const double beat1 = s->bpm > 0 && s->beat1_s >= 0 ? s->beat1_s : n ? notes[0].on : 0;
-    const bool grid = s->bpm > 0 && s->grid > 0;
-    const double gt = grid ? (double)TPQ / s->grid : 0, str = s->strength < 0 ? 0 : s->strength > 1 ? 1 : s->strength;
     ev_t *ev = malloc(sizeof(ev_t) * (size_t)(2 * n + 1));
     if (!ev && n) return 0;
     int ne = 0;
     for (int i = 0; i < n; i++) {
-        double on = (notes[i].on - beat1) * bpm / 60 * TPQ, off = (notes[i].off - beat1) * bpm / 60 * TPQ;
-        if (grid) {
-            on += str * (notes[i].q_on * gt - on);
-            off += str * ((notes[i].q_on + notes[i].q_len) * gt - off);
-        }
+        double on, off;
+        hum_note_place(&notes[i], s, beat1, &on, &off);
+        on = (on - beat1) * bpm / 60 * TPQ;
+        off = (off - beat1) * bpm / 60 * TPQ;
         long a = lround(on), b = lround(off);
         if (a < 0) a = 0;
         if (b <= a) b = a + 1;

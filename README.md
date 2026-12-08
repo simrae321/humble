@@ -16,9 +16,34 @@ MIDI file or played on a synth. For the ESP32-P4 (Waveshare ESP32-P4-WIFI6-Touch
    lengths move onto a grid (1/16 by default), by a strength from 0 (as hummed) to 1 (on the grid).
 6. **The MIDI file:** format 0, 480 ticks a beat, velocity from how loud each note was.
 
+## The device (so far)
+The Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, with sound from its own speaker connector (and an I2S DAC
+on the header, if one is fitted, as on Sienna 16).
+- **The piano roll** shows the humming (a thin line) and the notes found (bars), with the beats and
+  bars behind. Tap it to hear a note.
+- **Demo tune** (a made-up hummed tune, there at start-up) or **Recordings**: WAV files in the
+  `humble` folder on the microSD card (FAT32), any rate, mono or stereo, up to 3 minutes.
+- **Play notes, Play humming, Play both** (to compare), **Stop**.
+- **Sound:** Sienna 16's built-in FM sounds (Tine Piano, Round Bass, Glass Bell, Brass Sect,
+  Drawbars, Soft Strings, Wood Mallet). **Volume.**
+- **Tempo, Grid** (off, 1/8, 1/16) and **Key** (off, or found from the notes): the notes are found
+  again as soon as one changes. For a recording, beat 1 is where the first note starts.
+- The USB microphone, a count-in and Record come next.
+
+From Sienna 16: the screen's set-up (`board.c`), the card (`sd.c`), the sound output (`audio_out.c`),
+the screen's building blocks (`ui_kit.c`), LVGL's memory in PSRAM (`lv_mem_psram.c`), and the FM
+engine with its built-in sounds (`fm.c`, `patches.c`). `player.c` plays the notes and the humming.
+
+### Building
+ESP-IDF 5.5.5, as Sienna 16:
+
+    idf.py set-target esp32p4
+    idf.py build flash monitor
+
 ## The parts
 - `core/hum.c`, `core/hum.h`: all of the above in plain C, with no ESP-IDF in it. The same code runs
-  on the PC and on the P4.
+  on the PC and on the P4. `core/wav.c` reads WAV files; `core/demo.c` makes the demo tune.
+- `main/`: the firmware.
 - `tools/humble.c`: the core on a WAV file, on the PC. Use it to try real humming before the hardware.
 - `test/hum_test.c`: the core on made-up humming with the faults of real humming (off-key, vibrato,
   slides, early and late starts, breath noise).
@@ -28,7 +53,7 @@ Record yourself humming to a WAV file (a phone or a PC is fine; any rate, mono o
 a click at a known tempo. Then:
 
     cd tools
-    cc -O2 -Wall -I../core humble.c ../core/hum.c -lm -o humble
+    cc -O2 -Wall -I../core humble.c ../core/hum.c ../core/wav.c -lm -o humble
     ./humble take1.wav -bpm 100 -beat1 0.6
 
 - `-bpm` the click's tempo; `-beat1` where beat 1 is in the recording (seconds). Without `-beat1`,
@@ -43,11 +68,13 @@ a click at a known tempo. Then:
     cd test
     cc -O2 -Wall -I../core hum_test.c ../core/hum.c -lm -o hum_test && ./hum_test
     ./hum_test 7          # another run of the random parts (any number)
+    cc -O2 -Wall -I../core -I../main player_test.c ../main/player.c ../main/fm.c ../main/patches.c \
+       ../core/hum.c ../core/demo.c ../core/wav.c -lm -o player_test && ./player_test
 
 ## The plan
-1. **The core and the PC tool** (this). Tune it on real humming.
-2. **The device:** the USB microphone (USB audio class input on the 7B's USB-A port, 48 kHz brought
+1. **The core and the PC tool** (done). Tune it on real humming.
+2. **The built-in sound** (this): the device shows and plays the demo tune and recordings on the card.
+3. **The microphone:** the USB microphone (USB audio class input on the 7B's USB-A port, 48 kHz brought
    down to 16 kHz), a count-in and click, Record, and the notes shown as you hum.
-3. **The result:** a piano roll to play back and fix a note, the key and grid settings, and the
-   MIDI file saved to the SD card.
-4. **Out to a synth:** a built-in sound to hear it, then MIDI out (DIN/TRS or over Wi-Fi).
+4. **The result:** fixing a note on the roll, and the MIDI file saved to the SD card.
+5. **Out to a synth:** MIDI out (DIN/TRS or over Wi-Fi).
