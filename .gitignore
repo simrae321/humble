@@ -1,0 +1,11 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+*.bin
+*.elf
+*.mid
+*.wav
+*.csv
+tools/humble
+test/hum_test
