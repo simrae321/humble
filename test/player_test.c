@@ -52,7 +52,7 @@ int main(void)
                 out[i + j] = L[j];
                 if (!isfinite(L[j])) peak = 99;
                 if (fabs(L[j]) > peak) peak = fabs(L[j]);
-                if (first < 0 && fabs(L[j]) > 0.01) first = (i + j) / (double)RATE;
+                if (first < 0 && fabs(L[j]) > 0.005) first = (i + j) / (double)RATE;
             }
         }
         player_sound_name(snd, nm, sizeof(nm));
@@ -62,6 +62,24 @@ int main(void)
         CHECK(player_pos() < 0 && player_idle());
         if (snd == 0) wav_write("/tmp/humble_notes.wav", out, len, RATE);
         free(out);
+    }
+    /* the volume: digital, gliding; 0 is silence, 100 never past full scale even with both playing */
+    {
+        float L[64], R[64];
+        double pk[2] = { 0, 0 };
+        for (int v = 0; v < 2; v++) {
+            player_volume(v ? 100 : 0);
+            CHECK(player_play(pn, k, x, n, PLAY_NOTES | PLAY_HUMMING, 0));
+            for (int i = 0; i < 4 * RATE; i += 64) {
+                player_render(L, R, 64);
+                for (int j = 0; j < 64; j++) if (i > 64 * 4 && fabsf(L[j]) > pk[v]) pk[v] = fabsf(L[j]);
+            }
+            player_stop();
+            player_render(L, R, 64);
+        }
+        printf("volume 0: peak %.4f; volume 100, notes and humming: peak %.3f\n", pk[0], pk[1]);
+        CHECK(pk[0] < 1e-6 && pk[1] > 0.3 && pk[1] <= 1.0);
+        player_volume(70);
     }
     /* the humming and the notes together, then stopped part way */
     CHECK(player_play(pn, k, x, n, PLAY_NOTES | PLAY_HUMMING, 2.0));

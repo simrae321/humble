@@ -16,6 +16,12 @@ static volatile int s_req = -1, s_playing_song = -1;   /* asked for; being playe
 static volatile bool s_stop_req, s_hum_used;
 static volatile double s_pos = -1;
 static volatile int s_preview_note = -1, s_preview_off = -1;
+static volatile int s_volume = 70;
+static float s_gain_now = -1;                          /* (the audio task's, gliding to the volume's) */
+
+static float volume_gain(int v) { const float x = v / 100.0f; return x * x * x; }   /* (about 40 dB from 100 to 10) */
+void player_volume(int percent) { s_volume = percent < 0 ? 0 : percent > 100 ? 100 : percent; }
+int player_get_volume(void) { return s_volume; }
 
 typedef struct { fm_voice_t v; double off; int note; bool on; unsigned age; } voice_t;
 static voice_t s_v[PLAYER_VOICES];
@@ -144,7 +150,7 @@ void player_render(float *l, float *r, int n)
         fm_lfo_block();
         memset(blk, 0, sizeof(blk));
         for (int i = 0; i < PLAYER_VOICES; i++) if (s_v[i].v.active) fm_voice_render(&s_v[i].v, blk);
-        for (int k = 0; k < FM_BLOCK; k++) l[b + k] = blk[k] * 3.0f;   /* (a carrier at full: about -20 dB) */
+        for (int k = 0; k < FM_BLOCK; k++) l[b + k] = blk[k] * 5.0f;   /* (a carrier at full: about -16 dB; the volume after) */
         if (s) {
             if (s_hum_used) {                           /* the humming: HUM_RATE, read between its samples */
                 const double p0 = s_t * HUM_RATE;      /* (a double once a block; floats for each sample) */
@@ -154,7 +160,7 @@ void player_render(float *l, float *r, int n)
                     const float p = f0 + k * inc;
                     const int i = i0 + (int)p;
                     const float fr = p - (int)p;
-                    if (i >= 0 && i + 1 < s->hum_len) l[b + k] += (s->hum[i] + (s->hum[i + 1] - s->hum[i]) * fr) * 1.5f;
+                    if (i >= 0 && i + 1 < s->hum_len) l[b + k] += (s->hum[i] + (s->hum[i + 1] - s->hum[i]) * fr) * 2.0f;
                 }
             }
             s_t += dt;
@@ -165,5 +171,15 @@ void player_render(float *l, float *r, int n)
             else s_pos = s_t;
         }
     }
+    const float want = volume_gain(s_volume);           /* the volume, over the block: no steps heard */
+    if (s_gain_now < 0) s_gain_now = want;
+    const float g0 = s_gain_now, dg = (want - g0) / (float)n;
+    for (int k = 0; k < n; k++) {
+        float x = l[k] * (g0 + dg * (float)(k + 1));
+        const float ax = fabsf(x);                      /* over 0.8 (notes and humming both loud): rounded off, not clipped */
+        if (ax > 0.8f) x = copysignf(0.8f + 0.2f * tanhf((ax - 0.8f) / 0.2f), x);
+        l[k] = x;
+    }
+    s_gain_now = want;
     memcpy(r, l, sizeof(float) * (size_t)n);
 }
