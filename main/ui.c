@@ -139,7 +139,7 @@ static void job_run(void *arg)
     if (j->hum) {
         j->cap = j->hum_len / HUM_HOP + 1;
         j->fr = BIG_ALLOC(sizeof(hum_frame_t) * (size_t)j->cap);
-        hum_analyser_t *a = BIG_ALLOC(sizeof(hum_analyser_t));
+        hum_analyser_t *a = malloc(sizeof(hum_analyser_t));   /* (2.6 KB, internal RAM: read 92 000 times a frame) */
         j->nf = 0;
         if (j->fr && a) {
             hum_analyser_init(a);

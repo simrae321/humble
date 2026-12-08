@@ -43,10 +43,20 @@ void hum_analyse(hum_analyser_t *a, const float *w, hum_frame_t *f)
     if (rms < 1e-6) return;
     float *d = a->d;                    /* the difference at each lag ... */
     d[0] = 0;
-    for (int tau = 1; tau <= HUM_TAU_MAX; tau++) {
-        float s = 0;
-        for (int j = 0; j < HUM_WIN; j++) { const float v = w[j] - w[j + tau]; s += v * v; }
-        d[tau] = s;
+    /* Two lags at a time, two samples at a time: four sums that don't wait on each other (one long
+     * chain of adds was the P4's slow part: each waited for the one before), and one load of the
+     * window's samples serving both lags. (HUM_TAU_MAX even, HUM_WIN even.) */
+    for (int tau = 1; tau < HUM_TAU_MAX; tau += 2) {
+        const float *p = w + tau;
+        float a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+        for (int j = 0; j < HUM_WIN; j += 2) {
+            const float x0 = w[j], x1 = w[j + 1], y0 = p[j], y1 = p[j + 1], y2 = p[j + 2];
+            const float u0 = x0 - y0, u1 = x1 - y1, v0 = x0 - y1, v1 = x1 - y2;
+            a0 += u0 * u0; a1 += u1 * u1;
+            b0 += v0 * v0; b1 += v1 * v1;
+        }
+        d[tau] = a0 + a1;
+        d[tau + 1] = b0 + b1;
     }
     float run = 0;                      /* ... divided by its running mean (so lag 0 doesn't win) */
     for (int tau = 1; tau <= HUM_TAU_MAX; tau++) {
