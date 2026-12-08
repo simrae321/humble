@@ -318,22 +318,31 @@ static void put_var(out_t *o, unsigned long v)   /* a variable-length number */
     while (k--) put(o, t[k]);
 }
 
+void hum_note_place(const hum_note_t *n, const hum_settings_t *s, double beat1, double *on, double *off)
+{
+    *on = n->on;
+    *off = n->off;
+    if (s->bpm > 0 && s->grid > 0) {
+        const double g = 60.0 / s->bpm / s->grid, str = s->strength < 0 ? 0 : s->strength > 1 ? 1 : s->strength;
+        *on += str * (beat1 + n->q_on * g - *on);
+        *off += str * (beat1 + (n->q_on + n->q_len) * g - *off);
+    }
+    if (*off <= *on) *off = *on + 0.01;
+}
+
 size_t hum_midi_bytes(uint8_t *buf, size_t cap, const hum_note_t *notes, int n, const hum_settings_t *s)
 {
     const int TPQ = 480;
     const double bpm = s->bpm > 0 ? s->bpm : 120;
     const double beat1 = s->bpm > 0 && s->beat1_s >= 0 ? s->beat1_s : n ? notes[0].on : 0;
-    const bool grid = s->bpm > 0 && s->grid > 0;
-    const double gt = grid ? (double)TPQ / s->grid : 0, str = s->strength < 0 ? 0 : s->strength > 1 ? 1 : s->strength;
     ev_t *ev = malloc(sizeof(ev_t) * (size_t)(2 * n + 1));
     if (!ev && n) return 0;
     int ne = 0;
     for (int i = 0; i < n; i++) {
-        double on = (notes[i].on - beat1) * bpm / 60 * TPQ, off = (notes[i].off - beat1) * bpm / 60 * TPQ;
-        if (grid) {
-            on += str * (notes[i].q_on * gt - on);
-            off += str * ((notes[i].q_on + notes[i].q_len) * gt - off);
-        }
+        double on, off;
+        hum_note_place(&notes[i], s, beat1, &on, &off);
+        on = (on - beat1) * bpm / 60 * TPQ;
+        off = (off - beat1) * bpm / 60 * TPQ;
         long a = lround(on), b = lround(off);
         if (a < 0) a = 0;
         if (b <= a) b = a + 1;

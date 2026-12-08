@@ -89,6 +89,10 @@ void hum_analyse(hum_analyser_t *a, const float *w, hum_frame_t *f);
 /* The frames to notes. Returns how many notes (at most cap). */
 int hum_notes(const hum_frame_t *frames, int nframes, const hum_settings_t *s, hum_note_t *notes, int cap, hum_result_t *r);
 
+/* Where a note plays, in seconds from the start of the recording, as the MIDI file has it: on the grid
+ * (by s->strength) when s->bpm is set, else as hummed. beat1_s: the result's. */
+void hum_note_place(const hum_note_t *n, const hum_settings_t *s, double beat1_s, double *on, double *off);
+
 /* A standard MIDI file (format 0, 480 ticks a beat) of the notes on the grid when s->bpm is set, else
  * as hummed at 120 BPM. Returns false when it can't write. */
 bool hum_write_midi(const char *path, const hum_note_t *notes, int n, const hum_settings_t *s);
