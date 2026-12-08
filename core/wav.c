@@ -76,6 +76,29 @@ void (*wav_pause)(void);
 
 #define RS_HALF 32                      /* the filter: 64 taps ... */
 #define RS_PHASES 256                   /* ... worked out at 256 points between two samples */
+bool wav_read_note(const char *path, char *note, int cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t h[12], c[8];
+    bool found = false;
+    if (fread(h, 1, 12, f) == 12 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4))
+        while (fread(c, 1, 8, f) == 8 && memcmp(c, "data", 4)) {
+            const uint32_t len = u32(c + 4);
+            if (!memcmp(c, "hmbl", 4) && len < 256 && cap > 1) {
+                char t[256];
+                if (fread(t, 1, len, f) != len) break;
+                t[len < 255 ? len : 255] = 0;
+                snprintf(note, (size_t)cap, "%s", t);
+                found = true;
+                break;
+            }
+            fseek(f, (long)(len + (len & 1)), SEEK_CUR);
+        }
+    fclose(f);
+    return found;
+}
+
 float *wav_resample(const float *x, int n, int rate, int to, int *out_n)
 {
     const int m = (int)((double)n * to / rate);
@@ -114,15 +137,26 @@ float *wav_resample(const float *x, int n, int rate, int to, int *out_n)
     return y;
 }
 
-bool wav_write(const char *path, const float *x, int n, int rate)
+bool wav_write(const char *path, const float *x, int n, int rate) { return wav_write_note(path, x, n, rate, NULL); }
+
+bool wav_write_note(const char *path, const float *x, int n, int rate, const char *note)
 {
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     const uint32_t dl = (uint32_t)n * 2;
-    uint8_t h[44] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\0\0\0\0\0\0\0\0\2\0\x10\0data";
-    const uint32_t v[3] = { 36 + dl, (uint32_t)rate, (uint32_t)rate * 2 };
-    for (int i = 0; i < 4; i++) { h[4 + i] = (uint8_t)(v[0] >> 8 * i); h[24 + i] = (uint8_t)(v[1] >> 8 * i); h[28 + i] = (uint8_t)(v[2] >> 8 * i); h[40 + i] = (uint8_t)(dl >> 8 * i); }
-    bool ok = fwrite(h, 1, 44, f) == 44;
+    const uint32_t nl = note ? (uint32_t)((strlen(note) + 2) & ~1u) : 0;   /* (the text, NUL ended, to an even length) */
+    uint8_t h[36] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\0\0\0\0\0\0\0\0\2\0\x10\0";
+    const uint32_t v[3] = { 36 + (nl ? 8 + nl : 0) + 8 + dl, (uint32_t)rate, (uint32_t)rate * 2 };
+    for (int i = 0; i < 4; i++) { h[4 + i] = (uint8_t)(v[0] >> 8 * i); h[24 + i] = (uint8_t)(v[1] >> 8 * i); h[28 + i] = (uint8_t)(v[2] >> 8 * i); }
+    bool ok = fwrite(h, 1, 36, f) == 36;
+    if (ok && nl) {
+        uint8_t c[8] = { 'h', 'm', 'b', 'l', (uint8_t)nl, (uint8_t)(nl >> 8), 0, 0 };
+        char t[256] = { 0 };
+        snprintf(t, sizeof(t), "%s", note);
+        ok = fwrite(c, 1, 8, f) == 8 && fwrite(t, 1, nl, f) == nl;
+    }
+    const uint8_t d[8] = { 'd', 'a', 't', 'a', (uint8_t)dl, (uint8_t)(dl >> 8), (uint8_t)(dl >> 16), (uint8_t)(dl >> 24) };
+    ok = ok && fwrite(d, 1, 8, f) == 8;
     int16_t b[512];
     for (int i = 0; i < n && ok; i += 512) {
         const int k = n - i < 512 ? n - i : 512;

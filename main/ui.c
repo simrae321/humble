@@ -104,6 +104,8 @@ typedef struct {
     bool save;                          /* (JOB_WAV) */
     char path[160];                     /* "" for the demo tune; the MIDI file's, for JOB_MIDI */
     uint8_t *bytes; size_t nbytes;      /* (JOB_MIDI: the file, made by the screen; the job frees it) */
+    char note[96];                      /* the take's settings: written into its WAV (JOB_WAV), read from it (JOB_READ) */
+    bool has_note;
     float *hum; int hum_len;
     hum_frame_t *fr; int nf, cap;
     char err[64];
@@ -145,7 +147,7 @@ static void job_run(void *arg)
             if ((f = fopen(j->path, "rb")) == NULL) break;
             fclose(f);
         }
-        if (!wav_write(j->path, j->hum, j->hum_len, HUM_RATE)) snprintf(j->err, sizeof(j->err), "couldn't write it");
+        if (!wav_write_note(j->path, j->hum, j->hum_len, HUM_RATE, j->note)) snprintf(j->err, sizeof(j->err), "couldn't write it");
         sd_unmount();
         s_job_state = 2;
         return;
@@ -161,6 +163,7 @@ static void job_run(void *arg)
         else {
             int n = 0, rate = 0;
             float *x = wav_read(j->path, &n, &rate, j->err, sizeof(j->err));
+            j->has_note = x && wav_read_note(j->path, j->note, sizeof(j->note));   /* (a take of ours: its tempo and beat 1) */
             sd_unmount();
             t_read = NOW_MS() - t0;
             if (x) {
@@ -215,6 +218,7 @@ static void job_start(const char *path)
     if (s_job_state == 1) return;
     s_job.kind = JOB_READ;
     s_job.save = false;
+    s_job.has_note = false;
     snprintf(s_job.path, sizeof(s_job.path), "%s", path ? path : "");
     job_go();
 }
@@ -223,6 +227,7 @@ static void job_save(void)                              /* the take now shown, t
     if (s_job_state == 1 || !s_hum) return;
     s_job.kind = JOB_WAV;
     s_job.save = true;
+    snprintf(s_job.note, sizeof(s_job.note), "bpm=%d beat1=%.4f grid=%d key=%d", s_bpm_v, s_beat1, s_grid_v, s_key_v);
     s_job.hum = s_hum;                                  /* (only read; the screen keeps it) */
     s_job.hum_len = s_hum_len;
     job_go();
@@ -791,6 +796,13 @@ static void tick_cb(lv_timer_t *t)
             s_hum = s_job.hum; s_hum_len = s_job.hum_len;
             s_fr = s_job.fr; s_nf = s_job.nf;
             s_beat1 = s_job.path[0] ? -1 : DEMO_BEAT1;
+            int bpm, grid, key;
+            double b1;
+            if (s_job.path[0] && s_job.has_note && sscanf(s_job.note, "bpm=%d beat1=%lf grid=%d key=%d", &bpm, &b1, &grid, &key) == 4
+                && bpm >= 40 && bpm <= 240 && b1 >= 0 && grid >= 0 && grid <= 2 && key >= 0 && key <= 1) {
+                s_bpm_v = bpm; s_beat1 = b1; s_grid_v = grid; s_key_v = key;   /* (as it was recorded: on its own count-in) */
+                show_settings();
+            }
             if (!s_job.path[0]) { snprintf(s_title, sizeof(s_title), "Demo tune"); s_bpm_v = DEMO_BPM; show_settings(); }
             {                                           /* the take's name, for Save: the file's, without .wav */
                 const size_t l = strlen(s_title);
