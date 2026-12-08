@@ -100,6 +100,29 @@ int main(void)
         CHECK(non == 4 && player_beat() == -1);
         for (int i = 0; i < non && non == 4; i++) CHECK(fabs(on[i] - 0.5 * i) < 0.002);
     }
+    /* middle C to hum along to: 261.6 Hz while held, faded in and out (no click), silent after */
+    {
+        float L[64], R[64], peak = 0, jump = 0, last = 0, after = 0;
+        int zc = 0;
+        player_tone(60, true);
+        for (int i = 0; i < RATE; i += 64) {
+            player_render(L, R, 64);
+            for (int j = 0; j < 64; j++) {
+                if (i > RATE / 10 && ((last < 0) != (L[j] < 0))) zc++;   /* (zero crossings after the fade in) */
+                jump = fmaxf(jump, fabsf(L[j] - last));
+                last = L[j];
+                peak = fmaxf(peak, fabsf(L[j]));
+            }
+        }
+        player_tone(60, false);
+        for (int i = 0; i < RATE / 10; i += 64) {
+            player_render(L, R, 64);
+            for (int j = 0; j < 64; j++) { jump = fmaxf(jump, fabsf(L[j] - last)); last = L[j]; if (i > RATE / 20) after = fmaxf(after, fabsf(L[j])); }
+        }
+        const double hz = zc / 2.0 / 0.9;
+        printf("middle C: %.1f Hz (want 261.6), peak %.3f, largest step %.4f, after letting go %.5f\n", hz, peak, jump, after);
+        CHECK(fabs(hz - 261.6) < 2 && peak > 0.05 && jump < 0.02 && after < 1e-6);
+    }
     /* the humming and the notes together, then stopped part way */
     CHECK(player_play(pn, k, x, n, PLAY_NOTES | PLAY_HUMMING, 2.0));
     float L[64], R[64];
