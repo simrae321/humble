@@ -25,6 +25,13 @@ on the header, if one is fitted, as on Sienna 16).
   `humble` folder on the microSD card (FAT32), any rate, mono or stereo, up to 3 minutes.
 - **Play notes, Play humming, Play both** (to compare), **Stop**.
 - **Middle C:** hold it to hear middle C as a plain, steady tone, to find your pitch before humming.
+- **Fixing notes:** tap a note on the roll to choose it (it sounds, and is outlined in gold); the row
+  under the roll then moves its **Pitch** down or up a semitone, **Moves** it a grid step earlier or
+  later, makes it **Shorter** or **Longer** by a step, or deletes it. **Add**, then a tap on the roll,
+  puts in a missed note there (on the grid step under the finger, a beat long). **Undo** goes back
+  through the changes (30 of them). With the grid off, notes move and stretch by a 16th of a beat.
+  Tempo, Grid and Key find the notes again from the humming, so after an edit they ask for a second
+  tap first.
 - **Sound:** Sienna 16's built-in FM sounds (Tine Piano, Round Bass, Glass Bell, Brass Sect,
   Drawbars, Soft Strings, Wood Mallet). **Volume.**
 - **Tempo, Grid** (off, 1/8, 1/16) and **Key** (off, or found from the notes): the notes are found
@@ -80,11 +87,12 @@ a click at a known tempo. Then:
     cc -O2 -Wall -I../core -I../main player_test.c ../main/player.c ../main/fm.c ../main/patches.c \
        ../core/hum.c ../core/demo.c ../core/wav.c -lm -o player_test && ./player_test
     cc -O2 -Wall -I../core -I../main mic_test.c ../main/mic_core.c ../core/hum.c -lm -o mic_test && ./mic_test
+    cc -O2 -Wall -I../core -I../main edit_test.c ../main/notes_edit.c ../core/hum.c -lm -o edit_test && ./edit_test
 
 ## The plan
 1. **The core and the PC tool** (done). Tune it on real humming.
 2. **The built-in sound** (done): the device shows and plays the demo tune and recordings on the card.
-3. **The microphone** (this): the USB microphone, a count-in and click, Record, the humming shown as it
+3. **The microphone** (done): the USB microphone, a count-in and click, Record, the humming shown as it
    comes, and each take saved.
-4. **The result:** fixing a note on the roll, and the MIDI file saved to the SD card.
+4. **The result:** fixing notes on the roll (this), and the MIDI file saved to the SD card.
 5. **Out to a synth:** MIDI out (DIN/TRS or over Wi-Fi).

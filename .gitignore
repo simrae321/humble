@@ -30,3 +30,4 @@ test/player_test
 tools/*.csv
 test/*.csv
 test/mic_test
+test/edit_test
